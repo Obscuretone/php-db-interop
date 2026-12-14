@@ -13,11 +13,11 @@ use function Lab\same;
 require __DIR__ . '/Store.php';
 
 // Run in a standalone PHP process. Only CacheTagsChecksumTrait is upstream.
-// See docs/experiments.md for the source revision and the limits of this test.
+// See docs/research/experiments.md for the source revision and the limits of this test.
 $file = realpath($argv[1] ?? '');
 if ($argc !== 2 || !$file || !is_file($file)
     || hash_file('sha256', $file) !== 'ca5842d090a0a00681fe2ac76bfd11292bd71f412bbce8ce77e79372ea684c55') {
-    fwrite(STDERR, "Pass the pinned Drupal CacheTagsChecksumTrait.php file described in docs/experiments.md.\n");
+    fwrite(STDERR, "Pass the pinned Drupal CacheTagsChecksumTrait.php file described in docs/research/experiments.md.\n");
     exit(2);
 }
 require $file;

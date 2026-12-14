@@ -1,44 +1,45 @@
-# Database Access
+# Database Access for PHP
 
-**Independent PSR pre-draft.** No PSR number has been assigned. This proposal
-has not been submitted to or approved by PHP-FIG.
+[Overview](../README.md) · **Specification** · [Rationale](database-meta.md) · [Integration guide](../docs/database-usage.md) · [Test results](../docs/database-tests.md)
 
-[Meta document](database-meta.md) · [PHP declarations](../src/Database) · [Usage](../docs/database-usage.md) · [Test matrix](../docs/database-tests.md)
+This proposal defines how a PHP library runs SQL on a connection supplied
+by an application. The host can change drivers while
+the library keeps the same PHP calls. The library still chooses SQL
+and data types appropriate to the database.
 
-A calling library can run parameterized SQL and consume results through a
-connection supplied by an application. The application can replace its driver,
-manage a pool or integrate a framework without changing the calling library's
-PHP API.
+This is an independent PSR pre-draft. PHP-FIG has not assigned it a number.
+The [declarations](../src/Database) use the experimental namespace
+`Obscuretone\Database`.
+
+| Contract | Sections |
+| --- | --- |
+| Core | [Connection](#2-connection), [SQL and parameters](#3-sql-and-parameters), [prepared statements](#4-prepared-statements), [results](#5-results), [failures](#6-failures) |
+| Optional services | [Connection providers](#71-connection-providers), [schema inspection](#72-schema-inspection), [driver diagnostics](#73-driver-diagnostics), [atomic work](#74-atomic-units-of-work) |
+| Implementation requirements | [Conformance and compatibility](#8-conformance-and-compatibility) |
 
 ## 1. Scope and terminology
 
-This recommendation specifies synchronous access to relational databases.
-It covers connection lifetime, SQL execution, reusable statements, parameter
-binding, results, affected rows and failures. It also defines optional
-contracts for acquiring a connection, discovering schema, retrieving SQLSTATE
-and grouping work atomically.
+The contract covers synchronous access to a relational database, one SQL
+statement and at most one result set per execution. It leaves SQL dialects,
+connection configuration, replication policy, query builders, object
+mapping, migrations and asynchronous execution to other APIs.
 
-It does not define a SQL dialect, object mapping, a query builder, a migration
-language, replication consistency, connection configuration or an asynchronous
-runtime. A library may still need different SQL for different database products.
+- The **host** is the application or framework that owns the database
+  session. It chooses the database, credentials, tenant and read or write role.
+- The **adapter** implements these interfaces for the host. The **consumer**
+  is the code that calls them.
+- A **connection** is borrowed access to one logical database session.
+  Its **lease** is the period for which the host grants that access.
+- A **statement** is a reusable SQL template. An **execution** uses one
+  complete set of parameter values.
+- A **result** is a forward-only cursor. A **label** is a column name or
+  alias reported by the driver.
 
-The words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY have their BCP 14 meanings
-only in uppercase, as described by [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119)
-and [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174).
-
-- The **host** owns credentials, connection selection, pooling and framework
-  integration. The **adapter** implements the interfaces for the host.
-- The **consumer** is a library or application using those interfaces.
-- A **session** is the database context in which commands observe session
-  state. A **connection** is borrowed access to one such session for a
-  bounded lifetime called a **lease**.
-- A **statement** is a reusable SQL template. An **execution** submits that
-  template and one complete set of input values.
-- A **result** is a forward-only cursor over one set of rows. A **label**
-  is the column name or alias reported by the database.
-
-Sections 2–8 are normative. The declarations use the experimental
-`Obscuretone\Database` namespace. Section 9 is informative.
+Sections 2 through 8 define the requirements. The words MUST, MUST NOT,
+SHOULD, SHOULD NOT and MAY have their BCP 14 meanings only in uppercase,
+as specified in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) and
+[RFC 8174](https://www.rfc-editor.org/rfc/rfc8174). The rationale, guide
+and tests are informative.
 
 ## 2. Connection
 
@@ -66,88 +67,97 @@ interface ConnectionInterface
 ```
 
 The host MUST supply a connection for the intended database, tenant and
-read or write role. A connection MUST keep the same logical session throughout
-its lease. A provider MAY acquire it lazily. The adapter MUST NOT silently
-replace a failed session, switch to a replica or replay an execution.
-The host MUST document the connection lifetime and concurrency model.
-An adapter MUST reject use after expiration or from an unauthorized task.
+role. It MUST document the lease and which tasks may use it. The adapter
+MAY open the session lazily. Once acquired, the session MUST stay the
+same for the lease. The adapter MUST reject a command from an unauthorized
+task or an expired handle before submission. It MUST NOT reconnect,
+redirect to a replica or replay a command silently.
 
-A consumer MUST use a connection only for the work delegated by the host.
-It MUST NOT close, reconnect or change the host's session or transaction
-policy without explicit authorization. The absence of a raw connection
-getter is not an access-control mechanism. SQL itself can change session state.
-
-`dialect()` MUST return a stable lowercase identifier for the SQL family,
-independent of the driver. This draft assigns `sqlite`, `postgresql` and
-`mysql` to their respective engines. Other identifiers MUST match
-`[a-z][a-z0-9_-]*`. A dialect name is not a server version or a guarantee
-that an extension is installed.
-
-`quoteIdentifier()` MUST delimit exactly one identifier component using
-the current dialect and escape embedded delimiters. A dot in the input is
-data. Callers MUST quote each component of a qualified name separately.
-Empty names, NUL bytes and invalid UTF-8 MUST be rejected. The method MUST
-reject names it cannot represent. It MUST NOT treat input as a SQL expression,
-wildcard, sort direction or list. Applications remain responsible for deciding
-which identifiers the caller may select.
+The consumer MUST respect the delegated role. It MUST NOT close or
+replace the host's connection or change session or transaction policy
+without authorization. A host lending a connection to code that can issue
+arbitrary SQL exposes the privileges of the underlying session.
 
 ### 2.1 Reading and writing
 
-- `query()` MUST execute once and return a result for a row-producing
-  statement, including a query yielding zero rows. This also covers a
-  data-changing statement with a result such as `INSERT … RETURNING`.
-- `execute()` MUST execute once for a statement without a result set. For
-  data changes it MUST return the driver's affected count when known and
-  representable as a nonnegative PHP integer. It MUST return `null` when the
-  count is unavailable or outside that range. A known zero MUST remain `0`.
-  Consumers MUST NOT infer a portable count for DDL, trigger side effects,
-  matched-but-unchanged rows or conflict updates. Adapters MUST document
-  the count semantics they expose.
-- The consumer MUST choose the method by result shape. If an adapter detects
-  a mismatch it MUST release resources and throw. Detection may occur **after**
-  a write. The adapter MUST NOT try the statement again using the other method.
-- An adapter MAY allow only one live result per connection. If a new operation
-  conflicts with an active result, it MUST reject the operation before
-  submission. It MUST NOT discard another consumer's rows.
+The consumer MUST select the method by the result the statement produces.
 
-`prepare()` MUST return a reusable statement bound to this connection.
-The host MAY defer driver preparation until execution. It MUST NOT run
-the SQL as part of preparing it. Preparing does not promise server-side
-plan caching, SQL validation or successful future execution.
+| Statement | Method | Successful return |
+| --- | --- | --- |
+| Produces columns, including `SELECT` and `INSERT … RETURNING` | `query()` | A `ResultInterface`, even when there are no rows |
+| Produces no columns, such as an ordinary `UPDATE` | `execute()` | An affected-row count when available, otherwise `null` |
+
+The adapter MUST execute the statement once on success. If it detects a
+mismatch, it MUST release the execution's resources and throw. The write
+may already have taken effect. The adapter MUST NOT retry using the other
+method.
+
+For a data change, `execute()` MUST return the driver count when it fits
+a nonnegative PHP integer. A known zero MUST remain `0`. If the driver
+cannot supply a count or it does not fit, the adapter MUST return `null`.
+It MUST document whether the count refers to matched or changed rows.
+Consumers MUST NOT assume uniform counts for unchanged rows, conflict
+updates, trigger effects or DDL.
+
+An adapter MAY allow only one open result on a connection. It MUST reject
+a conflicting operation before submission and leave the open result intact.
+
+### 2.2 Preparation
+
+`prepare()` MUST return a [statement](#4-prepared-statements) bound to
+this lease. It MUST NOT execute the SQL. The adapter MAY defer driver
+preparation until execution. Preparation alone guarantees neither SQL
+validation nor server-side plan reuse.
+
+### 2.3 Dialects and identifiers
+
+`dialect()` MUST return a stable lowercase SQL family name. SQLite,
+PostgreSQL and MySQL use `sqlite`, `postgresql` and `mysql` respectively.
+Other names MUST match `[a-z][a-z0-9_-]*`. A family name conveys no
+server version or extension list.
+
+`quoteIdentifier()` MUST quote one component using the session's dialect
+and escape embedded delimiters. A dot is part of the name. The adapter
+MUST reject empty names, invalid UTF-8, NUL bytes and names it cannot
+represent. It MUST NOT interpret the input as an expression, list,
+wildcard or sort direction.
+
+The consumer MUST authorize the selected name and quote the components
+of a qualified name separately. For example, `quoteIdentifier('a.b')`
+denotes one name containing a dot. To qualify `b` with schema `a`, use
+`$db->quoteIdentifier('a') . '.' . $db->quoteIdentifier('b')`.
 
 ## 3. SQL and parameters
 
 ### 3.1 Markers
 
-A call supplies one SQL statement as a nonempty UTF-8 string without NUL
-bytes. The consumer MUST supply trusted SQL structure and use value markers
-for untrusted data. This contract covers one result set per execution.
-Adapters MAY reject unsupported syntax. This is not a SQL firewall.
+The consumer MUST supply one nonempty UTF-8 SQL statement without NUL
+bytes. It MUST use trusted SQL structure and bind untrusted values. A
+marker represents one value. Identifiers, expressions and lists require
+separate handling. For an `IN` list the consumer supplies one marker per
+element and decides what an empty list means.
 
-| Marker form | PHP argument | Binding rule |
+| Syntax | Required PHP array | Binding |
 | --- | --- | --- |
-| `?` | A zero-based list | Bind in order of appearance. Each marker consumes one entry. |
-| `:name` | A map keyed by name without the colon | Bind by case-sensitive name. Repeated uses receive the same value. |
-| No markers | `[]` | No values are carried over from earlier calls. |
+| `?` | A zero-based list | One entry per occurrence, in SQL order |
+| `:name` | Keys without the colon | One entry per distinct case-sensitive name, shared by all its occurrences |
+| No markers | `[]` | No bindings |
 
-Names MUST match `[A-Za-z_][A-Za-z0-9_]*`. Mixing marker forms, missing
-or extra keys, non-list positional arrays and unsupported value types
-MUST be rejected before statement execution. An explicit `null` counts
-as a supplied value. An implementation MUST NOT silently supply nulls,
-reuse an earlier binding or discard unused entries.
+Names MUST match `[A-Za-z_][A-Za-z0-9_]*`. The adapter MUST reject mixed
+marker styles, missing or surplus keys, non-list positional arrays and
+unsupported values before execution. An explicit `null` counts as supplied.
+An execution MUST NOT inherit bindings from a previous call.
 
-A marker stands for one value. It cannot represent a table name, an SQL
-fragment or an entire list. Consumers MUST expand a variable-length list
-to the corresponding number of markers and specify the empty-list policy.
+An adapter MUST ignore marker-like text inside single-quoted literals,
+double-quoted names, its own delimited identifiers, `-- ` line comments
+and non-nested `/* … */` comments. A doubled delimiter escapes that
+delimiter. A PostgreSQL `::` cast does not introduce a marker.
 
-Markers in single-quoted strings, double-quoted identifiers, ordinary SQL
-line comments (`-- `) and non-nested block comments are literal text. Doubled
-quote characters are escapes. A PostgreSQL `::` cast is not a named marker.
-Adapters MUST respect their own identifier quoting. An adapter translating
-markers MUST preserve the SQL outside the markers and the binding order.
-It MUST reject ambiguous syntax it cannot translate faithfully. Vendor
-operators, dollar quoting, executable comments, backslash escapes, procedural
-bodies and native numbered markers fall outside the portable subset.
+An adapter that translates markers MUST preserve the meaning of the
+remaining SQL and the correspondence between markers and values. It MUST
+reject syntax it cannot translate unambiguously. Vendor operators, dollar
+quoting, executable comments, backslash escapes, procedural bodies and
+native numbered markers fall outside the portable subset.
 
 ### 3.2 Values
 
@@ -166,26 +176,25 @@ final readonly class Binary
 }
 ```
 
-Adapters MUST bind each value through a driver parameter facility. A
-consumer MUST supply the correct database type context, including any
-required SQL cast. Adapters MUST NOT concatenate application data into SQL
-or silently truncate or round values during binding.
+The adapter MUST use a driver parameter facility. It MUST NOT interpolate
+application values into SQL, truncate input or introduce precision loss
+during binding. The consumer MUST supply the SQL type context, including
+any necessary casts.
 
-| PHP input | Meaning |
+| PHP input | Required interpretation |
 | --- | --- |
 | `null` | SQL NULL |
-| `bool` | Logical true or false, using a driver-appropriate representation |
+| `bool` | Logical true or false in a representation accepted by the driver |
 | `int` | An integer in PHP's range, without an intermediate float |
-| finite `float` | Approximate numeric input, using a locale-independent representation |
-| `string` | UTF-8 text without NUL, including an empty string |
-| `Binary` | The exact bytes supplied, including NUL and malformed UTF-8 |
+| Finite `float` | An approximate number with a locale-independent representation |
+| `string` | UTF-8 text without NUL, including empty text |
+| `Binary` | The exact bytes supplied, including NUL and invalid UTF-8 |
 
-Unsupported objects, resources, arrays, invalid text and non-finite floats
-MUST be rejected. Exact decimal numbers and integers wider than PHP's range
-SHOULD be supplied as strings to a suitable database type. A database can
-still coerce a value according to its schema. Libraries MUST define their
-own representations for dates, time zones, UUIDs, JSON and domain objects.
-No automatic serialization or arbitrary object conversion is permitted.
+The adapter MUST reject other objects, arrays, resources, invalid text
+and non-finite floats. Consumers SHOULD pass exact decimals and integers
+outside PHP's range as strings to a suitable database type. Column types
+can still cause conversion in the database. The consumer defines the
+representation of dates, time zones, UUIDs, JSON and domain objects.
 
 ## 4. Prepared statements
 
@@ -208,16 +217,21 @@ interface StatementInterface
 }
 ```
 
-Each invocation of `query()` or `execute()` on a statement MUST have the same
-observable binding, return and failure behavior as the corresponding direct
-call. Bindings are by value for one execution. A caller MAY use a different
-value type on a later execution where the SQL permits it.
+A statement's `query()` and `execute()` MUST have the same observable
+[execution](#21-reading-and-writing), [binding](#3-sql-and-parameters)
+and [failure](#6-failures) behavior as the corresponding connection
+methods. The adapter MUST bind parameters by value for one call. A later call MAY
+supply a different value type where the SQL permits it.
 
-An adapter MUST reject reuse while a prior result of the same statement is
-open. After exhaustion or close the statement MUST be reusable while the
-session remains usable. Closing a statement MUST close its current result,
-release its binding resources and prevent further execution. Repeated close
-calls MUST be harmless. The adapter MUST release statements at lease end.
+| Statement state | Required behavior |
+| --- | --- |
+| Ready | Accept a complete set of bindings for a new execution. |
+| Has an open result | Reject another execution before submission. Exhausting or closing that result makes the statement reusable if the session remains usable. |
+| Closed or expired | Reject execution. Repeating `close()` has no effect. |
+
+`close()` MUST close the statement's current result, release the binding
+resources and prevent further execution. The adapter MUST release all
+remaining statements when the lease ends.
 
 ## 5. Results
 
@@ -247,64 +261,79 @@ interface ResultInterface extends \IteratorAggregate
 }
 ```
 
-`columns()` MUST return the ordered labels reported by the driver, including
-duplicates, before the first fetch and for an empty result. The labels MUST
-remain available after close. Their spelling and case follow the database.
+### 5.1 Labels and rows
+
+`columns()` MUST return the driver's labels in column order, with their
+original spelling, case and duplicates. It MUST work before the first
+fetch, on an empty result and after close.
 
 `fetchNumeric()` MUST return a zero-based list in column order. `fetch()`
-MUST map those same values to the exact labels. If duplicate labels or PHP
-array-key conversion would lose information, `fetch()` MUST throw **before
-consuming a row**. The consumer can still call `fetchNumeric()`. Adapters
-MUST NOT silently pick the last value or invent new labels.
+MUST return the same values keyed by their exact labels. If a duplicate
+label or PHP array-key conversion prevents an exact mapping, associative
+access MUST throw before consuming a row. The result MUST remain available
+to `fetchNumeric()`. For example, a join returning two `id` columns can be
+read by position or written with distinct aliases.
 
-Both fetch methods and iteration share one cursor. Each successful fetch
-advances by one row. Iteration MUST yield the remaining associative rows
-in order with consecutive zero-based keys. It MUST NOT rewind or re-execute
-the SQL. A missing row returns `null`. A row containing a single SQL NULL
-returns a one-element array containing `null`. A fetch failure MUST throw.
+Both fetch methods and iteration MUST share one cursor. A successful fetch
+consumes one row. Each iterator MUST yield the remaining associative rows
+in order with consecutive keys starting at zero. Obtaining an iterator
+MUST NOT rewind the cursor or rerun the statement.
 
-Result cells MUST be `null`, `bool`, `int`, `float` or `string`. Preserve SQL
-NULL, empty strings and binary bytes. Return binary streams as bytes or
-decline that mode. Drivers differ in the PHP types they use for numbers and
-booleans. Adapters MUST document those conversions. Consumers MUST validate
-and normalize the types their domain requires. An adapter MUST NOT introduce
-a lossy numeric cast to make results look uniform.
+### 5.2 Values
 
-Reaching end of data MUST release the cursor. Further fetches after normal
-exhaustion return `null`. A consumer stopping early MUST close the result,
-typically in `finally`. Explicit early close MUST prevent further fetching.
-Closing an already released result MUST be harmless. A fetch failure MUST
-release the cursor or invalidate the session if cleanup cannot be confirmed.
-A forward-only API makes no guarantee about buffering in a driver or server.
+Each cell MUST be `null`, `bool`, `int`, `float` or `string`. Adapters MUST
+preserve SQL NULL, empty strings and binary bytes. They MUST materialize
+binary streams as bytes or decline that mode. They MUST document numeric
+and boolean conversions and MUST NOT introduce lossy casts to normalize
+driver output. Consumers MUST validate the types their domain requires.
+
+For `SELECT NULL AS note`, the first associative fetch returns
+`['note' => null]`. A subsequent fetch returns `null` because there is
+no second row.
+
+### 5.3 Cursor lifetime
+
+| Event | Required behavior |
+| --- | --- |
+| The driver reports end of data | Release the cursor. Fetches return `null` and iteration ends. |
+| The consumer stops early | The consumer MUST call `close()`. Further attempts to read rows MUST throw. |
+| The statement closes or its lease ends with an open result | Close the result as for an early stop. |
+| The driver fails during fetch | Throw and release the cursor. Invalidate the session if release cannot be confirmed. |
+| The consumer closes an already released result | Leave the result in its existing state. |
+
+The label check in section 5.1 applies to every associative read. A label
+error leaves the cursor untouched. A consumer that can stop early SHOULD
+close in `finally`. The driver or server may buffer rows even when the
+consumer reads them one at a time.
 
 ## 6. Failures
 
-Failure to open, prepare, bind, execute, fetch or release MUST be observable
-to the host. An adapter MUST signal operational failures by throwing. It
-MUST NOT convert a failure into an empty result, end of data, a zero count
-or successful completion. Invalid parameters and expired handles MUST fail
-before database execution. An adapter SHOULD use `InvalidArgumentException`
-for invalid input and `LogicException` for invalid object state.
+The adapter MUST throw on failure to open, prepare, bind, execute, fetch
+or release. It MUST NOT return an empty result, end of data, zero,
+`null` or success in place of an operational failure.
 
-The host keeps its native errors. This document does not assign common
-exception classes to database conditions. When translating a thrown driver
-error, an adapter MUST preserve the original as a cause. When a driver
-returns error information instead, the adapter MUST capture the available
-diagnostics before another command can overwrite them. A failure in cleanup
-MUST NOT replace the primary failure. An unsafe session MUST be discarded.
+| Condition | Caller can rely on |
+| --- | --- |
+| Invalid bindings, an expired handle or a conflicting open result | The adapter MUST reject the operation before executing the statement. |
+| The server or driver reports a failure | The adapter MUST preserve the driver failure, either directly or as a cause. If the driver supplies diagnostics separately, capture them before another command can overwrite them. |
+| Cleanup fails while handling a failure | The original failure MUST remain primary. The host MUST discard a session whose safe reuse it cannot establish. |
+| A write fails after submission or the reply is lost | The adapter MUST NOT replay it. The caller MUST establish the outcome or use an application protocol that makes replay safe. |
 
-Callers MUST NOT infer a failed write, a safe retry or the absence of side
-effects solely from a thrown exception, SQLSTATE or loss of a response.
-Libraries SHOULD omit credentials, raw bound values and sensitive SQL from
-logs and public error messages. Native diagnostic text can contain those
-values.
+An adapter SHOULD use `InvalidArgumentException` for invalid input and
+`LogicException` for invalid object state. This proposal assigns no common
+exception hierarchy to database errors. The [SQLSTATE service](#73-driver-diagnostics)
+can expose a driver's code when one exists.
+
+A consumer MUST NOT infer whether a write persisted or whether a retry
+is safe from an exception or SQLSTATE alone. Hosts and consumers SHOULD
+omit credentials, bound values and sensitive SQL from logs and public
+error messages. Native diagnostic text can contain all three.
 
 ## 7. Optional interfaces
 
-A host MAY inject any of the following services separately. Consumers MUST
-declare the capabilities they need. An adapter MUST NOT advertise a service
-whose guarantees it cannot provide. There is no required service locator or
-downcast to a native connection.
+A host MAY supply each service independently. Consumers MUST declare the
+services they require. An adapter MUST NOT advertise a service in a
+configuration where it cannot meet that service's requirements.
 
 ### 7.1 Connection providers
 
@@ -326,23 +355,22 @@ interface ConnectionProviderInterface
 }
 ```
 
-A provider is configured by the host for a database, tenant and role. On
-successful acquisition `withConnection()` MUST call the supplied closure
-once with the borrowed connection, then return its value or propagate its
-failure. Acquisition failure MUST prevent the callback from running.
+The host configures a provider for a database, tenant and role. The
+provider MUST follow this sequence for each `withConnection()` call.
 
-The provider MUST end the lease on every exit, including early returns
-and thrown errors. It MUST close outstanding results and statements before
-returning a session for reuse. A retained handle MUST NOT become valid again
-when the same physical session is leased to a later job. Consumers MUST
-consume lazy work such as generators inside the callback. Returning a
-generator does not extend a lease.
+1. Acquire a lease. If acquisition fails, throw without calling `$work`.
+2. Call `$work` once with the borrowed connection. Isolate the lease
+   from other tasks or refuse concurrent use.
+3. On every exit, end the lease and release outstanding results and
+   statements before returning a session for reuse. A later lease of
+   the same physical session MUST NOT revive old handles.
+4. Return the callback's value after successful release. Propagate a
+   failure from the callback or release according to [section 6](#6-failures).
 
-The host MUST keep its routing and connection bookkeeping consistent with
-writes, including writes made through a borrowed driver. Providers MUST
-isolate concurrent tasks. A provider MAY refuse concurrent use. Pool size,
-timeouts, connection reset procedures and replica lag policies belong to
-the host.
+Consumers MUST finish lazy reads inside the callback. Returning a generator
+does not extend a lease. The host MUST keep its routing and session
+bookkeeping consistent with writes made through a borrowed connection.
+Pool size, timeouts, reset policy and replica lag remain host decisions.
 
 ### 7.2 Schema inspection
 
@@ -374,18 +402,21 @@ final readonly class Column
 }
 ```
 
-`tables()` MUST list visible base tables in the documented catalog and
-schema, excluding internal tables and views. `columns()` takes a literal
-table name, not an expression or wildcard. It MUST return columns in
-declared order. An absent or invisible table yields an empty list. A
-permission error reported by the server MUST propagate.
+`tables()` MUST list visible base tables within the documented catalog and
+schema, excluding internal tables and views. `columns()` MUST take a literal
+table name and return columns in declaration order. An absent or invisible
+table yields an empty list. If the server reports a permission error the
+inspector MUST propagate it.
 
-`nativeType` is the engine's type description and MAY be empty for an
-untyped column. `nullable` is `true` if nullable, `false` if non-nullable
-and `null` if indeterminate. `primaryKeyPosition` is one-based in primary
-key order, or `null` if the column is outside the key. Primary key order
-can differ from column order. The interface defines no schema mutation
-language. DDL uses the connection's SQL dialect and local privileges.
+| Field | Meaning |
+| --- | --- |
+| `name` | Column name reported by the database |
+| `nativeType` | Engine type description, possibly empty for an untyped column |
+| `nullable` | `true` if nullable, `false` if non-nullable, `null` if indeterminate |
+| `primaryKeyPosition` | One-based position in the primary key, or `null` outside it |
+
+Primary key order can differ from declaration order. Schema changes use
+the host's SQL dialect and privileges.
 
 ### 7.3 Driver diagnostics
 
@@ -402,11 +433,10 @@ interface SqlStateProviderInterface
 }
 ```
 
-`sqlState()` MUST inspect the supplied failure or its causes. It MUST return
-the associated five-character uppercase SQLSTATE when available, otherwise
-`null`. It MUST NOT guess from message text or use the last error on a
-potentially reused connection. A code is diagnostic information. It does
-not establish a portable retry policy.
+`sqlState()` MUST inspect the supplied failure or its causes. It MUST
+return the associated five-character uppercase alphanumeric SQLSTATE
+if available, otherwise `null`. It MUST NOT guess from message text or
+consult mutable last-error state on a connection.
 
 ### 7.4 Atomic units of work
 
@@ -428,92 +458,39 @@ interface TransactionManagerInterface
 }
 ```
 
-For supported operations `transactional()` MUST bind the callback to one
-write session, invoke it once and complete the unit before returning. A root
-operation MUST return its value only after a confirmed commit. If the body
-throws, the manager MUST attempt rollback, preserve the original failure and
-discard an unsafe session. A commit with an uncertain result MUST surface a
-failure. The manager MUST NOT silently retry.
+`transactional()` MUST bind supported work to one write session and call
+`$work` once after successful entry. A root call MUST return the callback's
+value only after confirmed commit. If the callback throws, the manager
+MUST attempt rollback, preserve the original failure and discard an unsafe
+session. A rejected or uncertain commit MUST surface a failure. The manager
+MUST NOT silently retry.
 
-A manager MAY support nested calls. It MUST document whether they join the
-outer unit or create a savepoint, or reject nesting before invoking the
-callback. Successful nested return is provisional until the root commits.
-An implementation MUST state restrictions on DDL, implicit commit and
-nontransactional storage. Callers MUST leave transaction control to the
-owner. A host can keep using its own transaction API and pass a borrowed
-connection to a library without providing this interface.
-
-The separate [transaction completion proposal](transaction-completion.md)
-describes lifecycle observers. Neither proposal requires the other.
+A manager MUST document whether nested calls join the outer unit, create a
+savepoint or fail before invoking the callback. A nested return remains
+provisional until the root commits. The manager MUST state its restrictions
+on DDL, implicit commits and nontransactional storage. Consumers MUST
+leave transaction control to the owner.
 
 ## 8. Conformance and compatibility
 
 A core implementation MUST provide `ConnectionInterface`, `StatementInterface`,
-`ResultInterface` and the `Binary` input defined above, with the behavior
-in sections 2–6. A host providing a service from section 7 MUST implement
-that section for every configuration it advertises. The PHP signatures and
-parameter names are part of the contract. Implementations MAY add methods
-that consumers of these interfaces need not know about.
+`ResultInterface` and `Binary` with the behavior in sections 2 through 6.
+The PHP signatures and parameter names form part of the contract.
+Implementations MAY add methods. Consumers relying on this contract MUST
+work through the declared interfaces.
 
-A conformance report MUST identify the driver and engine versions, SQL
-subset, parameter handling, type conversions, write counts, cursor and
-concurrency limits, role selection, diagnostics and optional interfaces.
-It MUST identify unsupported cases. A feature that works on only one
-engine MUST NOT be presented as a general SQL guarantee.
+Each service claimed under [section 7](#7-optional-interfaces) MUST satisfy
+its own subsection in every advertised configuration. A claim for schema
+inspection includes `Column`. A host may also use its own transaction
+manager and supply only a connection.
 
-The [executable scenarios](../docs/database-tests.md) illustrate observable
-behavior. Passing them is evidence for the tested configurations, not
-certification. The trial declarations are in [src/Database](../src/Database).
-This repository does not publish a `psr/*` package.
+A conformance report MUST document the following for each configuration.
 
-## 9. Examples (informative)
+- Engine, driver and version, SQL subset, binding rules and type conversions.
+- Affected-row semantics, cursor limits, lease lifetime, task isolation
+  and role selection.
+- Failure reporting, available diagnostics, optional services and all
+  known restrictions.
 
-### A report
-
-The application supplies the connection. The report reads a bounded result
-into a PHP array. A large export can instead consume one row at a time.
-
-```php
-use Obscuretone\Database\ConnectionInterface;
-
-function lowStock(ConnectionInterface $db, int $limit): array
-{
-    $rows = $db->query(
-        'SELECT sku, stock FROM inventory WHERE stock < ? ORDER BY sku',
-        [$limit]
-    );
-
-    return iterator_to_array($rows, false);
-}
-```
-
-### A conditional update
-
-```php
-$changed = $db->execute(
-    'UPDATE inventory SET stock = stock - :units WHERE sku = :sku AND stock >= :units',
-    ['sku' => 'cable', 'units' => 3]
-);
-```
-
-With a unique SKU and a positive quantity, the tested adapters report one
-for a successful reservation and zero when no row qualified. If a driver
-cannot supply the count, a caller that needs confirmation has to reconcile
-the operation before trying again.
-
-### Reading a join with duplicate labels
-
-```php
-$rows = $db->query('SELECT p.id, a.id FROM posts p JOIN authors a ON a.id = p.author_id');
-try {
-    while (($pair = $rows->fetchNumeric()) !== null) {
-        [$postId, $authorId] = $pair;
-    }
-} finally {
-    $rows->close();
-}
-```
-
-Unique aliases such as `post_id` and `author_id` also permit named fetches.
-The [integration guide](../docs/database-usage.md) covers connection
-providers, binary values, generated keys and schema discovery.
+The [test results](../docs/database-tests.md) record observations for
+specific configurations. A passing run alone does not establish conformance.

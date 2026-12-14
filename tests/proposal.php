@@ -19,7 +19,7 @@ require __DIR__ . '/Store.php';
 require __DIR__ . '/CompletionTrial.php';
 
 $root = dirname(__DIR__);
-$spec = file_get_contents($root . '/proposed/transaction-completion.md');
+$spec = file_get_contents($root . '/docs/research/transaction-completion.md');
 preg_match_all('/^\x60{3}php\n(.*?)^\x60{3}$/ms', $spec, $blocks);
 $files = ['src/Outcome.php', 'src/TransactionCompletionInterface.php', 'example/WakeWorker.php'];
 same(array_map(static fn ($path) => file_get_contents("$root/$path"), $files), $blocks[1]);

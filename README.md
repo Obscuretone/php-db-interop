@@ -1,14 +1,16 @@
-# PHP Database Interoperability
+# Database Access for PHP
 
-A proposed PSR for running SQL from reusable PHP libraries. The application chooses the driver and provides a connection. The library uses the same API to bind parameters, read rows and write data.
+This proposed PSR gives PHP libraries a common interface for running SQL
+on a connection supplied by the application.
 
-[Specification](proposed/database.md) · [Design decisions](proposed/database-meta.md) · [Quick start](#quick-start) · [Driver tests](docs/database-tests.md)
+[Specification](proposed/database.md) · [Rationale](proposed/database-meta.md) · [Integration guide](docs/database-usage.md) · [Test results](docs/database-tests.md)
 
-**Status** · Independent pre-draft with working adapters. It hasn’t been submitted to PHP-FIG.
+## One report across three APIs
 
-## Usage
-
-An inventory report can run on a PDO connection, a Doctrine DBAL connection or a native PostgreSQL connection.
+A stock report can use the same SQL through PDO, Doctrine DBAL and native
+PostgreSQL. Each has a different API for binding parameters and reading
+rows. With `ConnectionInterface`, the application chooses the driver,
+tenant and read or write session. The library owns the query.
 
 ```php
 use Obscuretone\Database\ConnectionInterface;
@@ -24,11 +26,14 @@ function lowStock(ConnectionInterface $db, int $limit): array
 }
 ```
 
-[The inventory example](example/Database/Inventory.php) uses `prepare()` to import products and `execute()` to reserve stock. The update checks the available quantity in SQL so two orders can’t both claim the last item.
+The [report](example/stock-report.php) runs unchanged through all three
+adapters. The [inventory service](example/Database/Inventory.php) also
+prepares an import and reserves stock with a conditional update.
 
 ## Quick start
 
-Run the [demo](example/inventory.php) with PHP 8.4 and PDO SQLite. It uses an in-memory database and needs no Composer dependencies.
+Run the [inventory example](example/inventory.php) with PHP 8.4 and PDO
+SQLite. It uses an in-memory database and runs without Composer.
 
 ```sh
 git clone https://github.com/Obscuretone/php-db-interop.git
@@ -43,22 +48,23 @@ cable  2
 mouse  2
 ```
 
-## What the proposal covers
+The warehouse starts with five cables. The first order takes three. The
+second asks for three more, so the update changes no rows. The report
+lists each product with fewer than four units left.
 
-| Task | API |
-| --- | --- |
-| Supply a connection to a request or worker | [Connection provider](src/Database/ConnectionProviderInterface.php) |
-| Run SQL, bind values and quote identifiers | [Connection](src/Database/ConnectionInterface.php) and [prepared statement](src/Database/StatementInterface.php) |
-| Iterate rows, inspect column labels and release a cursor | [Result](src/Database/ResultInterface.php) |
-| Discover tables and columns, inspect driver errors or group writes | [Optional interfaces](proposed/database.md#7-optional-interfaces) |
+To [switch the example to Doctrine DBAL](docs/database-usage.md), run
+`composer install` followed by `php example/inventory.php dbal`.
 
-The database still defines SQL syntax, types and generated keys. The [integration guide](docs/database-usage.md) covers those differences, including how to borrow a framework’s writer. [Transaction completion](docs/completion-example.md) is a separate experiment.
+## Reviewing the proposal
 
-## Tests
+**Independent pre-draft.** This proposal has not been submitted to PHP-FIG.
 
-```sh
-composer install
-composer test:database
-```
+The core covers connections, parameter binding, prepared statements,
+results and failures. Hosts can supply [optional services](proposed/database.md#7-optional-interfaces)
+for connection lifetime, schema inspection, SQLSTATE and atomic work.
+Each database still defines its SQL syntax and affected-row counts.
 
-The default database suite runs on SQLite. The [test matrix](docs/database-tests.md) includes PostgreSQL and MySQL setup, the shared scenarios and the limits of each adapter.
+The [test results](docs/database-tests.md#driver-results) cover eight
+configurations of one prototype on SQLite, PostgreSQL and MySQL. The
+[open questions](proposed/database-meta.md#open-questions) include
+whether a shared adapter saves enough work to justify a standard.

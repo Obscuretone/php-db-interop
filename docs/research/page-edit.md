@@ -1,6 +1,6 @@
 # When PHP says commit and PostgreSQL rolls back
 
-[Database proposal](../README.md) · [Transaction completion](completion-example.md) · [Experiment guide](experiments.md)
+[Database proposal](../../README.md) · [Transaction completion](README.md) · [Experiment guide](experiments.md)
 
 A page moves from `/pages/draft` to `/pages/published`. The search index needs both URLs. The cache needs to forget the page and both slugs.
 
@@ -37,15 +37,15 @@ index/edit-42         /pages/draft, /pages/published
 After delivery        /pages/published  revision 2  pending 0
 ```
 
-[Example source](../demo.php) · [Read the implementation](../example/Publishing.php) · [See the three tables](../example/schema.sql)
+[Example source](../../demo.php) · [Read the implementation](../../example/Publishing.php) · [See the three tables](../../example/schema.sql)
 
 ## Why the duplicate matters
 
 A page edit and an optional insert share a transaction. The insert violates a unique constraint. Catching the PHP exception lets the handler continue. On PostgreSQL, the transaction is still aborted. The next statement fails with `25P02`. Ending that transaction with `COMMIT` produces a `ROLLBACK` command tag.
 
-In the [native driver test](../tests/command-tags.php), both tags came back with `PGSQL_COMMAND_OK`. In the [PDO test](../tests/postgres-transaction.php), `commit()` returned `true` even when the edit disappeared. SQLite kept the earlier write after the same duplicate. An SQLite-only test can miss this.
+In the [native driver test](../../tests/command-tags.php), both tags came back with `PGSQL_COMMAND_OK`. In the [PDO test](../../tests/postgres-transaction.php), `commit()` returned `true` even when the edit disappeared. SQLite kept the earlier write after the same duplicate. An SQLite-only test can miss this.
 
-When a specific duplicate is normal, say which one in SQL. The example [claims a request ID](../example/Publishing.php) with this statement.
+When a specific duplicate is normal, say which one in SQL. The example [claims a request ID](../../example/Publishing.php) with this statement.
 
 ```sql
 INSERT INTO edits (request_id, page_id, base_revision, new_slug)
@@ -82,11 +82,11 @@ recordEffects($pageId, $oldSlug, $newSlug,
 );
 ```
 
-The application binds `$insert` to the writer that made the edit. The [Doctrine and Eloquent examples](../tests/hosted-publishing.php) do that through each framework's own connection. The outbox replaces the direct indexing hook on this path. Enabling both paths would send twice.
+The application binds `$insert` to the writer that made the edit. The [Doctrine and Eloquent examples](../../tests/hosted-publishing.php) do that through each framework's own connection. The outbox replaces the direct indexing hook on this path. Enabling both paths would send twice.
 
 ### What if the commit reply never arrives?
 
-The [connection-loss test](../tests/unknown.php) cuts a temporary PostgreSQL socket on either side of commit. PDO threw `HY000` in both runs. The test waits for the original session to end and checks the primary through another connection.
+The [connection-loss test](../../tests/unknown.php) cuts a temporary PostgreSQL socket on either side of commit. PDO threw `HY000` in both runs. The test waits for the original session to end and checks the primary through another connection.
 
 | Before replay | Same request ID submitted again | Final result |
 | --- | --- | --- |
@@ -95,7 +95,7 @@ The [connection-loss test](../tests/unknown.php) cuts a temporary PostgreSQL soc
 
 Discard the failed connection. A missing row while the first commit is still in flight proves little. Let the unique request key arbitrate the replay on a fresh connection. Never retry a non-idempotent operation on the strength of an exception code alone.
 
-The [concurrent retry test](../tests/concurrent-retry.php) holds the first edit open. A second PHP process is already waiting on the first writer while a third connection still sees zero receipts. If the first writer commits, the retry finds the receipt. If it rolls back, the retry applies the edit. A second editor using a different key against the old revision gets a conflict.
+The [concurrent retry test](../../tests/concurrent-retry.php) holds the first edit open. A second PHP process is already waiting on the first writer while a third connection still sees zero receipts. If the first writer commits, the retry finds the receipt. If it rolls back, the retry applies the edit. A second editor using a different key against the old revision gets a conflict.
 
 ### What the worker guarantees
 
@@ -105,8 +105,8 @@ This is a single-worker example. Cache invalidation is asynchronous, so stale re
 
 ## Two more ways a callback can go wrong
 
-- **The wrong connection commits.** With two named connections sharing Illuminate's transaction manager, committing B released A's URLs. A then rolled back. In the [outbox control](../tests/hosted-publishing.php), only A could make its pending actions visible.
-- **The retry skips a cache tag.** A [standalone Drupal trait test](../tests/drupal-tags.php) reused the checksum object after rollback. The next edit committed, but the old cache entry still passed validation. Resetting the object between attempts restored invalidation. The [test setup](experiments.md) explains when this applies.
+- **The wrong connection commits.** With two named connections sharing Illuminate's transaction manager, committing B released A's URLs. A then rolled back. In the [outbox control](../../tests/hosted-publishing.php), only A could make its pending actions visible.
+- **The retry skips a cache tag.** A [standalone Drupal trait test](../../tests/drupal-tags.php) reused the checksum object after rollback. The next edit committed, but the old cache entry still passed validation. Resetting the object between attempts restored invalidation. The [test setup](experiments.md) explains when this applies.
 
 ## Reproduce the failures
 
@@ -123,6 +123,6 @@ For the PostgreSQL cases, install the PHP `pgsql` and `pdo_pgsql` extensions and
 /bin/sh tests/run-postgres-fixture.sh "$(pg_config --bindir)"
 ```
 
-A passing check can reproduce a failure. For example, [the indexing test](../tests/indexing.php) expects a URL batch for an edit that rolled back on PostgreSQL. [The outbox control](../tests/hosted-publishing.php) expects zero deliveries for that same rollback. A dependency upgrade that changes the result should make us revisit the observation.
+A passing check can reproduce a failure. For example, [the indexing test](../../tests/indexing.php) expects a URL batch for an edit that rolled back on PostgreSQL. [The outbox control](../../tests/hosted-publishing.php) expects zero deliveries for that same rollback. A dependency upgrade that changes the result should make us revisit the observation.
 
 [Versions, individual commands and the Drupal cache check](experiments.md)

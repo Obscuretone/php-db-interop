@@ -1,6 +1,6 @@
 # Transaction Completion Meta Document
 
-**Optional companion to the [database proposal](database.md)** · [Specification](transaction-completion.md) · [Working example](../docs/completion-example.md) · [Trial results](../docs/completion-traces.md)
+[Research overview](README.md) · [Experimental contract](transaction-completion.md) · [Trial results](completion-traces.md)
 
 This document explains the proposal. The specification contains the requirements.
 
@@ -22,15 +22,15 @@ savepoint rollback or a lost commit response.
 
 ## 2. Why bother?
 
-The [page editor experiments](../docs/experiments.md) exposed four distinct
+The [page editor experiments](experiments.md) exposed four distinct
 ways an apparently reasonable callback can give a library the wrong answer.
 
 | What we observed | Consequence for the proposal |
 | --- | --- |
-| On PostgreSQL, an optional insert failed. After the handler caught the duplicate, a commit call returned normally and a collector got URLs for a page that stayed unchanged. | Distinguish command success from the server's transaction outcome. [Native command tags](../tests/command-tags.php) |
-| Two Illuminate connections shared a transaction manager. Committing B released A's URLs. A rolled back. | The host binds each handle to a particular writer and attempt. [Two-connection control](../tests/hosted-publishing.php) |
-| A standalone test reused Drupal's checksum object after rollback. Retrying the tag could leave the old checksum valid. | Give the cache code a cleanup path on every outcome. [Trait test and limits](../docs/experiments.md#a-rollback-can-leave-the-next-cache-invalidation-suppressed) |
-| Cutting a PostgreSQL connection on opposite sides of commit produced the same PDO error. Only one edit survived. | Give uncertainty its own outcome. Keep a stable request ID and reconcile on a fresh connection. [Interrupted commits](../tests/unknown.php) |
+| On PostgreSQL, an optional insert failed. After the handler caught the duplicate, a commit call returned normally and a collector got URLs for a page that stayed unchanged. | Distinguish command success from the server's transaction outcome. [Native command tags](../../tests/command-tags.php) |
+| Two Illuminate connections shared a transaction manager. Committing B released A's URLs. A rolled back. | The host binds each handle to a particular writer and attempt. [Two-connection control](../../tests/hosted-publishing.php) |
+| A standalone test reused Drupal's checksum object after rollback. Retrying the tag could leave the old checksum valid. | Give the cache code a cleanup path on every outcome. [Trait test and limits](experiments.md#a-rollback-can-leave-the-next-cache-invalidation-suppressed) |
+| Cutting a PostgreSQL connection on opposite sides of commit produced the same PDO error. Only one edit survived. | Give uncertainty its own outcome. Keep a stable request ID and reconcile on a fresh connection. [Interrupted commits](../../tests/unknown.php) |
 
 These findings concern the linked versions and test configurations. They
 do not establish demand for a PSR. An application with one transaction
@@ -56,8 +56,8 @@ global current transaction or standardize an async runtime.
 
 There is no durable delivery promise. Write the edit, request receipt and
 pending work in the same transaction when losing an action matters. The
-[worker example](../example/WakeWorker.php) can reduce latency. Polling the
-[outbox](../example/Publishing.php) covers a missed wake-up. A receiver still
+[worker example](../../example/WakeWorker.php) can reduce latency. Polling the
+[outbox](../../example/Publishing.php) covers a missed wake-up. A receiver still
 needs a safe way to handle repeated delivery.
 
 ## 4. Approaches
@@ -85,7 +85,7 @@ addressed connection access. Its author [identified a factory closure](https://g
 as a way to handle lazy opening. That remains useful for a library that
 actually needs SQL. This proposal cannot supply it.
 
-A second manager can [commit a transaction behind its owner's back](../early-commit.php).
+A second manager can [commit a transaction behind its owner's back](../../early-commit.php).
 Even a restricted SQL executor can issue transaction commands. A registration
 handle has no such operation. This assumes cooperating code. An observer
 that captured the raw connection elsewhere can still misuse it.
@@ -93,7 +93,7 @@ that captured the raw connection elsewhere can still misuse it.
 
 ### 4.3 What would a named interface buy?
 
-In the [consumer comparison](../tests/consumer-comparison.php), four ways
+In the [consumer comparison](../../tests/consumer-comparison.php), four ways
 of wiring the same two consumers ran through eight cases on each of two
 ORM paths. The harness supplied outcomes so that the experiment compared
 what each API could express.
@@ -173,10 +173,10 @@ No FIG package or virtual implementation package is published here.
 
 ### 4.7 Trial implementation and open questions
 
-The [test owner](../tests/CompletionTrial.php) takes observations from a
+The [test owner](../../tests/CompletionTrial.php) takes observations from a
 real PDO SQLite or native PostgreSQL session. It runs a fixed workload with
-fresh connections, explicit savepoints and PHP fibers. [The runner](../tests/run-completion.php)
-records events before comparing them with the [17 scenarios](../docs/completion-traces.md).
+fresh connections, explicit savepoints and PHP fibers. [The runner](../../tests/run-completion.php)
+records events before comparing them with the [17 scenarios](completion-traces.md).
 This is one implementation with two driver paths. The ORM experiments
 exercise consumers and failure modes. They do not implement this contract.
 
@@ -209,7 +209,7 @@ least four weeks and two independent viable trial implementations.
 
 ## 7. Relevant links
 
-- [Experiment guide, pinned versions and reproduction commands](../docs/experiments.md)
+- [Experiment guide, pinned versions and reproduction commands](experiments.md)
 - [Specification and PHP declarations](transaction-completion.md#3-php-declarations)
 - [PHP-FIG proposal repository](https://github.com/php-fig/fig-standards/tree/master/proposed)
 - [PSR-14 meta document](https://www.php-fig.org/psr/psr-14/meta/) and [PSR-18 meta document](https://www.php-fig.org/psr/psr-18/meta/)

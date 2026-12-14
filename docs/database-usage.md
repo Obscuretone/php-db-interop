@@ -1,151 +1,165 @@
-# Using the database interfaces
+# Integrating a PHP library
 
-[README](../README.md) · [Specification](../proposed/database.md) · [Test setup](database-tests.md)
+[Overview](../README.md) · [Specification](../proposed/database.md) · [Rationale](../proposed/database-meta.md) · **Integration guide** · [Test results](database-tests.md)
 
-## Start with a host
+The [inventory example](../example/inventory.php) imports three products,
+tries to reserve the same item twice and reports low stock. Run it against
+the same in-memory SQLite schema through two different PHP APIs.
+Use PHP 8.4 with PDO SQLite from the repository root.
 
-Run `composer install` from the repository root for the framework adapters.
-The following script works from a checkout with PHP 8.4 and PDO SQLite.
-Only the host knows how to open a connection.
+```sh
+php example/inventory.php
+composer install
+php example/inventory.php dbal
+```
+
+Both runs produce the [same output](../README.md#quick-start). Only the
+second needs Composer. Each starts with a fresh database.
+
+## 1. Supply the connection
+
+The application chooses how to open the database. The default is `pdo`.
+Passing `dbal` selects Doctrine's own statement and result APIs.
 
 ```php
-<?php
+$provider = match ($driver) {
+    'pdo' => new Provider(static fn () => new PDO('sqlite::memory:')),
+    'dbal' => new Provider(static fn () => DriverManager::getConnection([
+        'driver' => 'pdo_sqlite',
+        'memory' => true,
+    ])),
+    default => throw new InvalidArgumentException('Use pdo or dbal.'),
+};
+```
 
-use DatabaseExample\Inventory;
-use DatabaseExample\Provider;
-use Obscuretone\Database\ConnectionInterface;
+The [provider](../example/Database/Provider.php) calls the selected factory
+once per lease. If the application already manages a connection, the
+factory can return that object. In a worker, resolve the current tenant
+inside the factory so the next job gets the right database.
 
-use function DatabaseExample\lowStock;
+## 2. Lend it to the library
 
-require 'example/database-autoload.php';
-require 'example/stock-report.php';
+The example creates the table inside the callback to keep the demo
+self-contained. An application would normally create it in a migration.
 
-$provider = new Provider(static fn () => new PDO('sqlite::memory:'));
-$items = $provider->withConnection(static function (ConnectionInterface $db): array {
-    $db->execute('CREATE TABLE inventory (sku VARCHAR(64) PRIMARY KEY, stock INTEGER NOT NULL)');
+```php
+$provider->withConnection(static function (ConnectionInterface $db): void {
+    $db->execute('CREATE TABLE inventory (
+        sku VARCHAR(64) NOT NULL PRIMARY KEY,
+        stock INTEGER NOT NULL CHECK (stock >= 0)
+    )');
     $inventory = new Inventory($db);
-    $inventory->import([['cable', 5], ['hub', 12]]);
-    $inventory->reserve('cable', 3);
-    return lowStock($db, 4);
+    $inventory->import([['cable', 5], ['hub', 12], ['mouse', 2]]);
+
+    echo $inventory->reserve('cable', 3) ? "Reserved 3 cables\n" : "Unavailable\n";
+    echo $inventory->reserve('cable', 3) ? "Reserved 3 cables\n" : "Insufficient stock\n";
+
+    foreach (lowStock($db, 4) as $item) {
+        printf("%s  %d\n", $item['sku'], $item['stock']);
+    }
 });
-
-echo json_encode($items, JSON_THROW_ON_ERROR), PHP_EOL;
 ```
 
-The returned array contains one cable entry with stock 2. The result has
-been consumed before the provider releases the connection. Returning a lazy
-generator here would leave it holding an expired connection.
+The [inventory class](../example/Database/Inventory.php) and
+[report](../example/stock-report.php) only receive `ConnectionInterface`.
+A connection, prepared statement or open result expires when the callback
+ends. Finish reading there. Returning a generator leaves it holding an
+expired connection.
 
-### Existing connections
+## 3. Import and reserve stock
 
-Choose the binding in application setup. In these examples the variables
-are already configured application connections. Give the library only the
-`ConnectionInterface` it receives inside `withConnection()`.
-
-```php
-$pdoHost = new Provider(static fn () => $pdo);
-$doctrineHost = new Provider(static fn () => $dbal);
-$postgresHost = new Provider(static fn () => $pgConnection);
-```
-
-The [driver code](../example/Database/Drivers.php) uses PDO prepared
-statements, DBAL's own statement API or PostgreSQL's parameter protocol.
-The host retains responsibility for the raw handle. In a worker, resolve
-the tenant inside the provider's open callback on each lease. The
-[provider](../example/Database/Provider.php) releases statements on exit and
-can call a host-supplied release function with the handle and any failure.
-A real pool must reset or discard the session according to its own policy.
-
-### Framework routing
-
-A write through a framework's PDO handle can bypass the framework's query
-events and read/write bookkeeping. Prefer the host's own database API where
-those features matter. The [Illuminate control](../tests/database-hosts.php)
-uses a conservative binding for operations expected to write.
+The importer prepares once and supplies a complete list of values for
+each product.
 
 ```php
-$writer = new Provider(
-    $host->getPdo(...),
-    static function () use ($host): void {
-        $host->recordsHaveBeenModified();
+public function import(iterable $products): void
+{
+    $insert = $this->db->prepare('INSERT INTO inventory (sku, stock) VALUES (?, ?)');
+    try {
+        foreach ($products as [$sku, $stock]) {
+            $insert->execute([$sku, $stock]);
+        }
+    } finally {
+        $insert->close();
     }
-);
-```
-
-Here `$host` is an Illuminate connection with sticky reads enabled. Marking
-every writer lease can cause extra reads on the primary. This example
-addresses routing only. It cannot reconstruct missed middleware calls,
-query logging or framework events. Bind read-only reporting separately
-when replica lag is acceptable.
-
-## Prepare once and bind each row
-
-```php
-$insert = $db->prepare('INSERT INTO inventory (sku, stock) VALUES (:sku, :stock)');
-try {
-    foreach ($incoming as $row) {
-        $insert->execute(['sku' => $row['sku'], 'stock' => $row['stock']]);
-    }
-} finally {
-    $insert->close();
 }
 ```
 
-Each execution needs a complete set of values. A missing field is an error.
-Pass `null` explicitly for SQL NULL. Without a surrounding transaction,
-earlier inserts can survive a later failure. Use the host's native manager
-or an optional [transaction manager](../src/Database/TransactionManagerInterface.php)
-when the whole import needs to succeed together.
+Each insert is a separate execution. If the entire import must succeed or
+fail together, let the host run it in a transaction. An application that
+already owns the transaction can lend its writer directly. Another can
+supply the [optional manager](../proposed/database.md#74-atomic-units-of-work).
 
-### Reserve without a read followed by a blind write
-
-The [inventory service](../example/Database/Inventory.php) checks the quantity
-and applies the change in the same update. It rejects zero or negative
-requests before touching the database.
+The reservation checks stock and subtracts the requested quantity in
+one update. Both occurrences of `:units` receive the same value.
 
 ```php
-$changed = $db->execute(
-    'UPDATE inventory SET stock = stock - :units WHERE sku = :sku AND stock >= :units',
-    ['sku' => 'cable', 'units' => 3]
-);
-```
-
-For this schema and these drivers, one means the reservation succeeded.
-Zero means the SKU was missing or stock was insufficient. An unavailable
-count is `null`. If a reservation must survive retries or a lost reply,
-give the operation a stable business ID. The [page edit example](page-edit.md)
-shows a receipt and pending jobs saved alongside the change.
-
-## Read rows
-
-- `fetch()` returns the next row keyed by its labels. A query with no rows
-  returns `null` from the first fetch. A row with a nullable field remains
-  an array even if every field is null.
-- `fetchNumeric()` preserves column order and duplicate labels. Inspect
-  `columns()` for the original names. Use aliases for associative joins.
-- `foreach` consumes the same cursor. Use `finally` when returning early
-  or calling application code that might throw. The [stock report](../example/stock-report.php)
-  deliberately materializes its small result. For large exports process
-  one row at a time and check the driver's buffering policy.
-
-```php
-$result = $db->query('SELECT sku, stock FROM inventory ORDER BY sku');
-try {
-    foreach ($result as $row) {
-        $writeCsv([$row['sku'], $row['stock']]);
+public function reserve(string $sku, int $units): bool
+{
+    if ($units <= 0) {
+        throw new InvalidArgumentException('Reserve a positive quantity.');
     }
-} finally {
-    $result->close();
+    $changed = $this->db->execute(
+        'UPDATE inventory SET stock = stock - :units WHERE sku = :sku AND stock >= :units',
+        ['sku' => $sku, 'units' => $units]
+    );
+    return match ($changed) {
+        0 => false,
+        1 => true,
+        default => throw new RuntimeException('Check the reservation before attempting another write.'),
+    };
 }
 ```
 
-### Dynamic filters and identifiers
+The SKU is unique and a successful reservation always changes the row.
+One affected row confirms the change. Zero means a missing SKU or too
+little stock. An unknown count leaves the caller without confirmation.
+Reconcile the reservation before attempting another write. For a request
+that may be repeated, the [receipt example](research/page-edit.md#making-the-edit-safe-to-retry)
+shows how to bind a stable request ID to a stored change.
 
-A parameter stands for one value. Build one marker per list element and
-decide what an empty list means before making the call. For a dynamic sort
-column, choose a name from an allowlist and quote only that component.
+## 4. Read the report
+
+The first order reduces the cable stock from five to two. The next order
+needs three, so it cannot change the row. `lowStock($db, 4)` returns the
+cable and mouse rows in SKU order. The [report](../example/stock-report.php)
+materializes both rows.
+
+For an export, process each row as it arrives. This version writes CSV to
+standard output inside the same callback. The `finally` block releases the
+cursor if the writer stops early.
 
 ```php
+$rows = $db->query('SELECT sku, stock FROM inventory ORDER BY sku');
+try {
+    foreach ($rows as $row) {
+        if (fputcsv(STDOUT, [$row['sku'], $row['stock']], escape: '') === false) {
+            throw new RuntimeException('Export failed.');
+        }
+    }
+} finally {
+    $rows->close();
+}
+```
+
+The driver may still buffer rows. A join with two columns named `id` needs
+unique aliases for associative access. Otherwise inspect `columns()` and
+read both values in order with `fetchNumeric()`.
+
+## Adapting the example
+
+The following examples are independent. Each uses the `$db` supplied to
+the callback. The framework example runs in application setup.
+
+### Filters and sort columns
+
+Bind one value per marker. Here an empty selection means no rows. Only
+the two supported column names can enter the SQL through the sort option.
+
+```php
+$skus = ['mouse', 'cable'];
+$sort = 'sku';
+
 if (!in_array($sort, ['sku', 'stock'], true)) {
     throw new InvalidArgumentException('Unknown sort column.');
 }
@@ -160,36 +174,22 @@ if ($skus !== []) {
 }
 ```
 
-For a qualified name quote the schema and table independently. Do not
-accept arbitrary SQL from a request. Someone who can issue arbitrary SQL
-can exercise whatever privileges the underlying session has.
+Quote a schema and table [separately](../proposed/database.md#23-dialects-and-identifiers).
+A bound parameter represents a value. It cannot choose a table or authorize
+a sort column.
 
-### Exact values and binary data
+### Generated keys
 
-```php
-$db->execute(
-    'INSERT INTO attachments (id, payload, note) VALUES (?, ?, ?)',
-    [42, new \Obscuretone\Database\Binary("\0\xffA"), null]
-);
-```
-
-Choose a binary column, such as `BYTEA` on PostgreSQL or `BLOB` on SQLite
-and MySQL. The trial materializes binary values as PHP strings. For money
-use a suitable exact database type or integer minor units. Binding decimal
-text to a floating-point column cannot preserve arbitrary precision. The
-tests store exact text to isolate the binding behavior.
-
-## Generated keys
-
-For a single insert, the following alternatives run inside the same lease.
-The application knows that `receipts.id` is an automatically generated key.
+Suppose `receipts.id` is generated by the database. This example assumes
+a single successful insert on one of the three tested engines.
 
 ```php
+$sql = 'INSERT INTO receipts (sku) VALUES (?)';
 if ($db->dialect() === 'mysql') {
-    $db->execute('INSERT INTO receipts (sku) VALUES (?)', [$sku]);
+    $db->execute($sql, ['cable']);
     $keys = $db->query('SELECT LAST_INSERT_ID() AS id');
 } else {
-    $keys = $db->query('INSERT INTO receipts (sku) VALUES (?) RETURNING id', [$sku]);
+    $keys = $db->query($sql . ' RETURNING id', ['cable']);
 }
 try {
     $id = $keys->fetch()['id'] ?? throw new RuntimeException('Missing receipt ID.');
@@ -198,42 +198,41 @@ try {
 }
 ```
 
-The second branch assumes the tested [PostgreSQL](https://www.postgresql.org/docs/17/dml-returning.html)
-or [SQLite](https://www.sqlite.org/lang_returning.html) version supports
-`RETURNING`. [MySQL keeps the generated identity per connection](https://dev.mysql.com/doc/refman/8.4/en/information-functions.html#function_last-insert-id).
-Read it immediately on the same writer after a successful insert.
-Multi-row insert IDs, ignored inserts and generated values changed by
-triggers require separate engine-specific decisions.
+[PostgreSQL](https://www.postgresql.org/docs/17/dml-returning.html) and
+[SQLite](https://www.sqlite.org/lang_returning.html) can return the ID as a
+row. On [MySQL](https://dev.mysql.com/doc/refman/8.4/en/information-functions.html#function_last-insert-id),
+read the identity immediately on the same writer. An ignored insert or
+a multi-row insert needs its own policy.
 
-## Inspect schema and handle errors
+### Framework routing
 
-An application can inject [schema inspection](../src/Database/SchemaInspectorInterface.php)
-into a migration checker. The trial [catalog](../example/Database/Catalog.php)
-lists base tables and columns in the current schema. The list of columns
-follows declaration order. A composite primary key has its own ordinal order.
-
-```php
-$schema = new \DatabaseExample\Catalog($db);
-foreach ($schema->columns('inventory') as $column) {
-    printf("%s %s\n", $column->name, $column->nativeType);
-}
-```
-
-Keep migration DDL on a connection selected for that purpose. For example,
-[MySQL can implicitly commit around DDL](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html).
-A general SQL interface cannot promise portable rollback of schema changes.
-
-Handle driver errors at the application boundary. The optional
-[diagnostic service](../example/Database/Diagnostics.php) can inspect an
-exception's SQLSTATE. It cannot tell whether a lost write took effect.
-Capture useful context without copying sensitive SQL or bound values into logs.
+A direct write through a framework's PDO handle can bypass query events,
+logging and routing. In the [Illuminate example](../tests/database-hosts.php),
+`$host` is a connection with sticky reads enabled. The application marks
+every writer lease as modified on release.
 
 ```php
-try {
-    $db->execute('INSERT INTO inventory (sku, stock) VALUES (?, ?)', ['cable', 5]);
-} catch (Throwable $failure) {
-    $state = (new \DatabaseExample\Diagnostics())->sqlState($failure);
-    $recordFailure('inventory.import', $state);
-    throw $failure;
-}
+$writer = new Provider(
+    $host->getPdo(...),
+    static function () use ($host): void {
+        $host->recordsHaveBeenModified();
+    }
+);
 ```
+
+This can send extra reads to the primary. It does not restore missed
+events. The [routing comparison](../proposed/database-meta.md#why-connection-ownership-matters)
+shows the observed effect. A real pool must also reset or discard the
+session before lending it again.
+
+### Values, schema and failures
+
+| Task | Practice |
+| --- | --- |
+| Preserve exact amounts | Use integer minor units or decimal text with an exact database type. A floating-point column can round the value. |
+| Store bytes | Pass `new \Obscuretone\Database\Binary("\0\xffA")` to a `BYTEA` column on PostgreSQL or a `BLOB` on SQLite or MySQL. The [result adapter](../example/Database/Result.php) returns bytes as a PHP string. |
+| Check a migration | Inject a [schema inspector](../example/Database/Catalog.php). Read `columns('inventory')` in declaration order. Use `primaryKeyPosition` for key order. [MySQL DDL](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html) can commit implicitly. |
+| Diagnose a failed statement | Pass the caught exception to [`sqlState($failure)`](../example/Database/Diagnostics.php) if available. Preserve the exception and keep SQL and values out of logs. A failed write can still have taken effect. |
+
+See the [shared scenarios](database-tests.md#shared-scenarios) for the
+driver-specific assertions behind these examples.

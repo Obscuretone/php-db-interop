@@ -1,13 +1,14 @@
-# Database tests
+# Test results and reproduction
 
-[Project](../README.md) · [Specification](../proposed/database.md) · [Usage](database-usage.md) · [Design decisions](../proposed/database-meta.md)
+[Overview](../README.md) · [Specification](../proposed/database.md) · [Rationale](../proposed/database-meta.md) · [Integration guide](database-usage.md) · **Test results**
 
-## Results
+## Driver results
 
-The reference run used 64-bit PHP 8.4.1, Doctrine DBAL 4.4.5 and Illuminate
-Database 13.46.0. The same [16 scenarios](../tests/database.php) ran against
-each adapter below. Each scenario contains several assertions. A separate
-PDO connection checks stored data.
+The [reference run](https://github.com/Obscuretone/php-db-interop/blob/4a76d20856aa03589e057fe9215d2a63820c5e59/docs/database-tests.md#results)
+used 64-bit PHP 8.4.1, Doctrine DBAL 4.4.5 and Illuminate Database 13.46.0.
+Each configuration ran the same [16 scenarios](#shared-scenarios).
+A separate PDO connection checked the stored rows. To reproduce a result,
+[run the suite](#run-the-suite) for that engine.
 
 | Engine | Application connection | Scenarios passed | Unchanged update | Duplicate SQLSTATE |
 | --- | --- | ---: | ---: | --- |
@@ -20,115 +21,140 @@ PDO connection checks stored data.
 | MySQL 8.4.13 | PDO MySQL | 16/16 | 0 | `23000` |
 | MySQL 8.4.13 | DBAL over PDO MySQL | 16/16 | 0 | `23000` |
 
-That gives 128 scenario runs, five [host integration checks](../tests/database-hosts.php)
-and three [documentation checks](../tests/database-docs.php). The adapters share
-code. These are eight configurations of one prototype. No framework has
-adopted this API on the strength of these tests.
+The unchanged update assigned a column its existing value on one matching
+row. The duplicate insert violated a primary key. The last two columns
+record what the driver reported in that configuration. They illustrate
+why a library cannot assume a uniform count or error code.
 
-## Reproduce the runs
+These 128 runs exercise one prototype. The adapters share code for
+bindings, cursor state and connection lifetime. Independent adoption and full
+conformance remain unverified.
 
-Run from the repository root. Use the [lock file](../composer.lock) with
-development dependencies enabled. The SQLite suite needs PHP 8.4 with PDO
-SQLite. The server fixtures also need a Unix-like environment, a regular
-non-root user and permission to create private sockets and temporary databases.
+## Run the suite
+
+Use the repository root, 64-bit PHP 8.4 with PDO SQLite and the development
+dependencies in [composer.lock](../composer.lock). Run the default suite
+before adding a server.
 
 ```sh
 composer install
 composer test:database
 ```
 
-The database suite runs the documentation checks, both SQLite adapter paths
-and the host integration checks. For just the [inventory demo](../example/inventory.php),
-run `php example/inventory.php` without Composer.
+The default command runs the [documentation checks](../tests/database-docs.php),
+two SQLite configurations and five [host checks](#host-checks). It requires no server.
+For the application example alone, run `php example/inventory.php`
+without installing dependencies.
+
+Both optional launchers require a regular non-root user on a Unix-like
+system, temporary storage and private Unix sockets. Each starts its
+own database with TCP disabled and removes it on exit. Neither uses
+an application DSN.
 
 ### PostgreSQL
 
-Use the server directory containing `initdb` and `pg_ctl`. Enable the PHP
-`pdo_pgsql` and `pgsql` extensions. The launcher needs shared memory and
-starts a fresh cluster on a private Unix socket with TCP disabled.
+Enable `pdo_pgsql` and `pgsql`. The [launcher](../tests/run-postgres-fixture.sh)
+needs shared memory and a server binary directory containing `initdb` and
+`pg_ctl`. Pass that directory directly if `pg_config` points to a client
+installation.
 
 ```sh
 /bin/sh tests/run-postgres-fixture.sh "$(pg_config --bindir)" --database-only
 ```
 
-Leave off `--database-only` for the additional
-[transaction and delivery experiments](experiments.md). Those tests also
-require `proc_open` and Unix sockets.
+Expect 64 scenario passes across four configurations. Omitting
+`--database-only` also runs the [transaction and delivery studies](research/experiments.md).
 
 ### MySQL
 
-Use MySQL 8.4 server binaries and PHP `pdo_mysql`. Pass the directory
-containing `mysqld`. The following example assumes it is on the shell path.
+Enable `pdo_mysql`. Pass the directory containing MySQL 8.4's `mysqld`.
+This command assumes the server binary is on the shell path.
 
 ```sh
 /bin/sh tests/run-mysql-fixture.sh "$(dirname "$(command -v mysqld)")"
 ```
 
-The [launcher](../tests/run-mysql-fixture.sh) ignores machine defaults and
-initializes a temporary data directory with a private Unix socket. TCP,
-the X Plugin and file import/export are disabled. The temporary server
-uses a passwordless local account within that private directory. It stops
-and removes its own data on exit. Neither launcher reads an application DSN.
+Expect 32 scenario passes across two configurations. The
+[launcher](../tests/run-mysql-fixture.sh) ignores machine defaults,
+disables the X Plugin and file import/export, and uses a passwordless
+local account inside a private temporary directory.
 
-## What the shared suite checks
+## Shared scenarios
 
-| Subject | Checks |
+The rows follow [`exerciseDatabase()`](../tests/database.php) in execution
+order. Each row groups several assertions. The linked clause defines
+the contract. Several checks also record a driver choice or a restriction
+of this particular adapter.
+
+| Run | What the fixture checks | Clause |
+| ---: | --- | --- |
+| 1 | Import three products, reserve stock, reject an oversell, run the report and verify stock independently. | [2.1 Execution](../proposed/database.md#21-reading-and-writing) |
+| 2 | Keep the driver's count for an unchanged update. | [2.1 Counts](../proposed/database.md#21-reading-and-writing) |
+| 3 | Call `query()` on an update. Confirm the write ran once despite the exception. Reject a row set passed to `execute()`. | [2.1 Result shape](../proposed/database.md#21-reading-and-writing) |
+| 4 | Reorder names, bind zero and Unicode, reject missing and surplus keys, close twice and reject reuse. | [4 Statements](../proposed/database.md#4-prepared-statements) |
+| 5 | Read labels on an empty result, ignore marker text in literals and comments, then reuse the statement. | [3.1 Markers](../proposed/database.md#31-markers) |
+| 6 | Reject mixed and malformed markers, unsupported inputs, invalid text and non-finite floats. | [3.2 Values](../proposed/database.md#32-values) |
+| 7 | Reject duplicate and numeric labels before advancing. Recover both columns by position. | [5.1 Labels](../proposed/database.md#51-labels-and-rows) |
+| 8 | Stop early, reject competing commands, close the result or its statement and run the next command. | [5.3 Lifetime](../proposed/database.md#53-cursor-lifetime) |
+| 9 | Preserve dots and embedded quotes in one identifier. Reject an empty name and NUL. | [2.3 Identifiers](../proposed/database.md#23-dialects-and-identifiers) |
+| 10 | Round-trip binary data, decimal text, booleans and floats. Distinguish SQL NULL, empty bytes and empty text. | [5.2 Values](../proposed/database.md#52-values) |
+| 11 | Preserve `9007199254740993` and a double with PHP serialization precision set to three digits. | [3.2 Binding](../proposed/database.md#32-values) |
+| 12 | Obtain the generated key for a single insert on the same writer and verify one receipt independently. | [2 Session](../proposed/database.md#2-connection) |
+| 13 | Inspect columns, nullability, a missing table and composite key order. | [7.2 Schema](../proposed/database.md#72-schema-inspection) |
+| 14 | Inspect a duplicate-key failure, leave an application error unclassified and run another query. | [7.3 Diagnostics](../proposed/database.md#73-driver-diagnostics) |
+| 15 | Reject a different fiber and a concurrent lease of the same driver object. | [2 Access](../proposed/database.md#2-connection) |
+| 16 | Expire borrowed handles, then open a new lease and read successfully. | [7.1 Providers](../proposed/database.md#71-connection-providers) |
+
+## Host checks
+
+The [host suite](../tests/database-hosts.php) runs separately on SQLite.
+
+| Case | Observation |
 | --- | --- |
-| Consumer | Import rows, reserve stock, reject overselling, read through the same report and check the stored quantity independently. |
-| Counts | Update one matching row without changing its value. Preserve the driver's answer. |
-| Wrong result shape | Run a write through `query()`. Confirm it took effect exactly once despite the error. Reject a row set through `execute()`. |
-| Reuse | Change binding order, bind zero, use quoted Unicode text, omit a key, add an extra key, close twice and reject stale execution. |
-| Metadata | Read labels before the first row of an empty result. Ignore marker-like text in comments and quoted literals. |
-| Validation | Reject mixed markers, surplus arguments, arrays, invalid text, unsupported values and non-finite floats. |
-| Joins | Reject a duplicate label and a numeric key before fetching. Recover all values by position. |
-| Cursor lifetime | Break iteration, reject competing commands, close, reuse the connection and cascade statement closure. |
-| Identifiers | Quote a single name containing a dot and a quote. Reject an empty name and a NUL. |
-| Values | Round-trip bytes, empty bytes, exact decimal text, floats, booleans, SQL NULL and empty text. |
-| Numeric precision | Store and fetch 9,007,199,254,740,993 and a double with PHP serialization precision reduced to three digits. |
-| Generated keys | Check a single generated ID on the same session, then count receipts independently. |
-| Schema | Discover tables and ordered columns, nullability, absent tables and composite key position. |
-| Diagnostics | Capture the driver's duplicate error and run another query. Keep unrelated application errors unclassified. |
-| Tasks | Reject a different PHP fiber and an overlapping lease of the same driver object. |
-| Lease expiry | Retain a connection, statement and result across a callback boundary. Reject stale access and run a new lease. |
+| Direct write | The borrowed writer saw stock 2 while an Illuminate read still saw 12. |
+| Host-controlled routing | Recording the next writer lease as modified routed a sticky read to the writer, where stock was 4. |
+| Tenant change | Two jobs opened and released two leases. A statement retained from the first job failed in the second context. |
+| Interrupted export | When the export and release both threw, the [original failure](../proposed/database.md#6-failures) reached the caller. The next job could read. |
+| Atomic work | The [SQLite manager](../example/Database/SQLiteTransactions.php) committed, rolled back, rejected nesting and remained usable. |
 
-## Host and adapter limits
+## Limits of the prototype
 
-- **Sessions.** The [provider](../example/Database/Provider.php) calls a host
-  factory once per callback and permits one active result per lease. The
-  host must supply an exclusive handle, coordinate other users of that
-  session and retire an unsafe connection. The worker test uses separate
-  in-memory databases. It does not exercise a production pool.
-- **Frameworks.** The DBAL path uses DBAL statements. The Illuminate fixture
-  exercises sticky routing with a primary and a separate snapshot. It does
-  not implement a full Laravel driver. Authentication, replica failover,
-  pooling and query event forwarding need host-specific tests.
-- **Binding.** [Sql](../example/Database/Sql.php) rewrites the documented
-  marker subset to positional markers or numbered PostgreSQL parameters.
-  Named repetitions get distinct physical bindings. Dollar-quoted bodies,
-  vendor question-mark operators, backslash-escaped literals, nested
-  comments, executable MySQL comments and multi-statement scripts are
-  outside the trial. Use trusted SQL. The parser cannot police privileges.
-- **Types.** Numeric columns may arrive as numbers or strings. Native
-  PostgreSQL returns text for most scalars, decodes boolean fields and
-  converts `bytea` to bytes. PDO and DBAL retain their normal scalar
-  conversions. SQLite and MySQL booleans can be integers. Exact text and
-  binary examples use dedicated column types. Large objects are materialized.
-- **Execution.** The MySQL run disables emulated prepares and multiple
-  statements, with the default changed-row policy. PostgreSQL uses
-  `RETURNING` and MySQL reads `LAST_INSERT_ID()` on the writer. The suite
-  makes no guarantee about multi-row key retrieval or DDL counts.
-- **Metadata.** [Catalog](../example/Database/Catalog.php) uses SQLite
-  `main`, PostgreSQL's current schema or MySQL's current database. It reports
-  SQLite key nullability as unknown when the declaration is inconclusive.
-  It does not describe views, routines or a full migration plan.
-- **Atomic work.** The optional [manager](../example/Database/SQLiteTransactions.php)
-  supports root-only SQLite transactions. DBAL, PostgreSQL and MySQL hosts
-  keep their own managers. The [completion tests](completion-traces.md) are
-  separate from the database access matrix.
-- **Performance.** Iteration is forward-only. The native PostgreSQL path
-  buffers its result in the driver. No memory bound, benchmark or support
-  for asynchronous cancellation is claimed.
+- The [provider](../example/Database/Provider.php) accepts one active
+  result per lease. The host must prevent aliases to the same physical
+  session and discard unsafe sessions. The tests use separate SQLite
+  snapshots for routing and separate databases for tenants. Production
+  pooling, failover and framework event forwarding remain untested.
+- The [parser](../example/Database/Sql.php) translates repeated names
+  to distinct positional or numbered bindings. The trial excludes
+  dollar-quoted bodies, question-mark operators, backslash-escaped
+  literals, nested comments, executable MySQL comments and scripts.
+- The [drivers](../example/Database/Drivers.php) keep PDO and DBAL scalar
+  conversions. Native PostgreSQL returns most scalars as text, decodes
+  booleans and converts `bytea` to bytes. SQLite and MySQL can return
+  booleans as integers. Binary values are materialized. The native
+  PostgreSQL path buffers rows. There is no measured memory bound.
+- MySQL ran with emulated prepares and multiple statements disabled and
+  the default changed-row policy. The [generated key examples](database-usage.md#generated-keys)
+  cover a single insert. The suite establishes no general rule for
+  multi-row keys or DDL counts.
+- The [catalog](../example/Database/Catalog.php) inspects SQLite `main`,
+  the current PostgreSQL schema or the current MySQL database. It reports
+  unknown nullability for inconclusive SQLite key declarations. Restricted
+  visibility and permission failures need separate tests.
+- The optional transaction manager covers root transactions on PDO SQLite
+  only. Other hosts retain their existing transaction managers.
 
-The project-wide command `composer test` includes the default database
-suite plus the [earlier research fixtures](experiments.md). A passing
-regression test can demonstrate a known failure mode in a particular host.
+## Evaluating another adapter
+
+Run the same consumer against a fresh schema and use a second connection
+to verify writes. The runner constructs this prototype's provider, catalog
+and diagnostics directly. An independent implementation needs to adapt
+that setup and distinguish unsupported services from core failures.
+
+Report the [configuration and limitations](../proposed/database.md#8-conformance-and-compatibility).
+For a discrepancy, include the clause, SQL with synthetic inputs, expected
+result, observed result and the independent read. Preserve any difference
+between an observed driver convention and a requirement of the proposal.
+
+`composer test` also runs the [separate transaction and delivery research](research/README.md).
+Its checks and completion traces are outside the driver matrix above.

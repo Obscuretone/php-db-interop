@@ -1,11 +1,9 @@
 # Transaction Completion
 
-**Independent PSR pre-draft.** This proposal has no assigned number. It has
-not been submitted to or approved by PHP-FIG.
+[Research overview](README.md) · [Rationale](transaction-completion-meta.md) · [PHP declarations](../../src) · [Test cases](completion-traces.md)
 
-[Database proposal](database.md) · [Meta document](transaction-completion-meta.md) · [PHP declarations](../src) · [Test cases](../docs/completion-traces.md)
-
-This optional companion can be implemented separately from the database access interfaces.
+This independent experiment sits outside the [database access specification](../../proposed/database.md).
+It has no assigned PSR number or PHP-FIG submission.
 
 A library can register an observer for the outcome of work in one database
 transaction. The application keeps control of the transaction. A library can
@@ -46,7 +44,7 @@ and [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174). Section 9 is illustrativ
 The following types define the contract for this pre-draft. The namespace
 belongs to this experiment. No package in the `psr` vendor namespace is required.
 
-[Outcome.php](../src/Outcome.php)
+[Outcome.php](../../src/Outcome.php)
 
 ```php
 <?php
@@ -63,7 +61,7 @@ enum Outcome
 }
 ```
 
-[TransactionCompletionInterface.php](../src/TransactionCompletionInterface.php)
+[TransactionCompletionInterface.php](../../src/TransactionCompletionInterface.php)
 
 ```php
 <?php
@@ -185,12 +183,12 @@ does not satisfy this contract.
 A host MUST decline unsupported configurations before accepting observers
 when it knows in advance that it cannot track the promised boundaries.
 Unexpected loss of evidence after acceptance is governed by sections 5–7.
-The [comparison cases](../docs/completion-traces.md) illustrate these
+The [comparison cases](completion-traces.md) illustrate these
 requirements. They are neither exhaustive nor a certification process.
 
 ## 9. Example (informative)
 
-An editor saves a page. A plugin wants to [wake a worker](../example/WakeWorker.php)
+An editor saves a page. A plugin wants to [wake a worker](../../example/WakeWorker.php)
 after an outbox row becomes visible. The worker also polls, so missing a
 wake-up is harmless.
 
@@ -224,6 +222,6 @@ sibling and D back at the root. No observer runs at either child boundary.
 | Root rollback confirmed | RolledBack | RolledBack | RolledBack | RolledBack |
 | Root commit reply lost | Unknown | RolledBack | Unknown | Unknown |
 
-The [page editor](../demo.php) stores both pending actions inside the
+The [page editor](../../demo.php) stores both pending actions inside the
 transaction. The [meta document](transaction-completion-meta.md) explains
 why the observer alone cannot guarantee delivery.
