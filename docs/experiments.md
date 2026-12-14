@@ -1,6 +1,6 @@
 # Experiment guide
 
-[The problem and the fix](../README.md) · [Proposed specification](../proposed/transaction-completion.md) · [Callback comparison cases](completion-traces.md)
+[README](../README.md) · [Page edit and outbox](page-edit.md) · [Proposed specification](../proposed/transaction-completion.md) · [Callback comparison cases](completion-traces.md)
 
 ## What ran
 
