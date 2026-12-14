@@ -1,10 +1,10 @@
-# Experiment guide
+# Transaction and delivery experiments
 
-[README](../README.md) · [Page edit and outbox](page-edit.md) · [Proposed specification](../proposed/transaction-completion.md) · [Callback comparison cases](completion-traces.md)
+[Database tests](database-tests.md) · [Page edit and outbox](page-edit.md) · [Completion proposal](../proposed/transaction-completion.md) · [Callback comparison cases](completion-traces.md)
 
 ## What ran
 
-The reference run used PHP 8.4.1, SQLite 3.53.2 and PostgreSQL 17.9. [composer.lock](../composer.lock) pins the packages. Keep development dependencies installed for the framework tests. The default suite produced 178 checks, the optional PostgreSQL launcher 73, and the Drupal trait fixture six. The launcher also runs SQLite controls. The [completion traces](completion-traces.md) are counted separately.
+The reference run used PHP 8.4.1, SQLite 3.53.2 and PostgreSQL 17.9. [composer.lock](../composer.lock) pins the packages. Keep development dependencies installed for the framework tests. The earlier transaction and delivery fixtures account for 178 default checks, 73 checks in the PostgreSQL launcher and six in the optional Drupal trait fixture. The launcher also runs SQLite controls. The [database suite](database-tests.md) and [completion traces](completion-traces.md) are counted separately.
 
 | Component | Version and source |
 | --- | --- |

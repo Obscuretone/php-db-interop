@@ -1,6 +1,6 @@
 {
     "name": "obscuretone/php-db-interop",
-    "description": "Reproduce PHP transaction failures and test recovery for page edits, cache invalidation and message delivery.",
+    "description": "An independent PHP database interoperability proposal with working SQL adapters and shared tests.",
     "type": "project",
     "require": {
         "php": "^8.4",
@@ -19,11 +19,23 @@
     },
     "autoload": {
         "psr-4": {
+            "Obscuretone\\Database\\": "src/Database/",
             "Obscuretone\\Transaction\\": "src/"
         }
     },
+    "autoload-dev": {
+        "psr-4": {
+            "DatabaseExample\\": "example/Database/"
+        }
+    },
     "scripts": {
+        "test:database": [
+            "@php tests/database-docs.php",
+            "@php tests/database.php",
+            "@php tests/database-hosts.php"
+        ],
         "test": [
+            "@test:database",
             "@php tests/publishing.php",
             "@php tests/indexing.php",
             "@php tests/hosted-publishing.php",

@@ -3,7 +3,9 @@
 **Independent PSR pre-draft.** This proposal has no assigned number. It has
 not been submitted to or approved by PHP-FIG.
 
-[Meta document](transaction-completion-meta.md) · [PHP declarations](../src) · [Test cases](../docs/completion-traces.md)
+[Database proposal](database.md) · [Meta document](transaction-completion-meta.md) · [PHP declarations](../src) · [Test cases](../docs/completion-traces.md)
+
+This optional companion can be implemented separately from the database access interfaces.
 
 A library can register an observer for the outcome of work in one database
 transaction. The application keeps control of the transaction. A library can

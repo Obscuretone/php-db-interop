@@ -1,8 +1,9 @@
 #!/bin/sh
 set -eu
 
-if [ "$#" -ne 1 ] || [ ! -x "$1/initdb" ] || [ ! -x "$1/pg_ctl" ]; then
-    printf 'Usage: %s /path/to/postgresql/bin\n' "$0" >&2
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ] || [ ! -x "$1/initdb" ] || [ ! -x "$1/pg_ctl" ] \
+    || { [ "$#" -eq 2 ] && [ "$2" != '--database-only' ]; }; then
+    printf 'Usage: %s /path/to/postgresql/bin [--database-only]\n' "$0" >&2
     exit 2
 fi
 
@@ -41,6 +42,11 @@ touch "$cluster/.fixture"
     cat "$cluster/start.log" "$cluster/server.log" >&2
     exit 1
 }
+
+php "$fixture_dir/database.php" "$cluster"
+if [ "$#" -eq 2 ]; then
+    exit 0
+fi
 
 php "$fixture_dir/postgres-transaction.php" "$cluster"
 php "$fixture_dir/command-tags.php" "$cluster"

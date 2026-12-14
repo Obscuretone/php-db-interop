@@ -1,6 +1,6 @@
 # Transaction Completion Meta Document
 
-**Independent PSR pre-draft** · [Specification](transaction-completion.md) · [Working example](../README.md) · [Trial results](../docs/completion-traces.md)
+**Optional companion to the [database proposal](database.md)** · [Specification](transaction-completion.md) · [Working example](../docs/completion-example.md) · [Trial results](../docs/completion-traces.md)
 
 This document explains the proposal. The specification contains the requirements.
 

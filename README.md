@@ -1,60 +1,64 @@
-# Transaction Completion for PHP
+# PHP Database Interoperability
 
-`onCompletion()` lets a PHP library find out whether its writes survived a database transaction. The application keeps control of the connection.
+A proposed PSR for running SQL from reusable PHP libraries. The application chooses the driver and provides a connection. The library uses the same API to bind parameters, read rows and write data.
 
-[Quick start](#quick-start) · [Specification](proposed/transaction-completion.md) · [Rationale](proposed/transaction-completion-meta.md) · [Test cases](docs/completion-traces.md)
+[Specification](proposed/database.md) · [Design decisions](proposed/database-meta.md) · [Quick start](#quick-start) · [Driver tests](docs/database-tests.md)
 
-**Independent PSR pre-draft.** This prototype hasn’t been submitted to PHP-FIG.
+**Status** · Independent pre-draft with working adapters. It hasn’t been submitted to PHP-FIG.
 
 ## Usage
 
-An application saves two posts, rolls back the second insert to a savepoint, then commits. A search plugin that only hears “commit” can’t tell which post to index.
-
-The application passes the plugin a [transaction scope](src/TransactionCompletionInterface.php) for each insert.
+An inventory report can run on a PDO connection, a Doctrine DBAL connection or a native PostgreSQL connection.
 
 ```php
-use Obscuretone\Transaction\Outcome;
-use Obscuretone\Transaction\TransactionCompletionInterface;
+use Obscuretone\Database\ConnectionInterface;
 
-function indexAfterCommit(
-    TransactionCompletionInterface $scope,
-    int $postId,
-    Closure $index
-): void {
-    $scope->onCompletion(static function (Outcome $result) use ($postId, $index): void {
-        if ($result === Outcome::Committed) {
-            $index($postId);
-        }
-    });
+function lowStock(ConnectionInterface $db, int $limit): array
+{
+    $rows = $db->query(
+        'SELECT sku, stock FROM inventory WHERE stock < ? ORDER BY sku',
+        [$limit]
+    );
+
+    return iterator_to_array($rows, false);
 }
 ```
 
-Both callbacks run when the outer transaction ends. Post 1 gets `Committed` and post 2 gets `RolledBack`. If the commit reply is lost, post 1 gets `Unknown`. Post 2 still gets `RolledBack` because its rollback was confirmed.
+[The inventory example](example/Database/Inventory.php) uses `prepare()` to import products and `execute()` to reserve stock. The update checks the available quantity in SQL so two orders can’t both claim the last item.
 
 ## Quick start
 
-Run the [example](example/completion.php) with PHP 8.4 and PDO SQLite. It uses a temporary database and needs no Composer dependencies.
+Run the [demo](example/inventory.php) with PHP 8.4 and PDO SQLite. It uses an in-memory database and needs no Composer dependencies.
 
 ```sh
 git clone https://github.com/Obscuretone/php-db-interop.git
 cd php-db-interop
-php example/completion.php
+php example/inventory.php
 ```
 
 ```text
-Post 1    Committed
-Post 2    RolledBack
-Indexed   [1]
+Reserved 3 cables
+Insufficient stock
+cable  2
+mouse  2
 ```
 
-## Reliable delivery
+## What the proposal covers
 
-A process can exit after commit and before the callback runs. If indexing must survive a crash, save the pending job in the same transaction as the post. A worker can poll for it. The callback can [wake the worker](example/WakeWorker.php) sooner.
+| Task | API |
+| --- | --- |
+| Supply a connection to a request or worker | [Connection provider](src/Database/ConnectionProviderInterface.php) |
+| Run SQL, bind values and quote identifiers | [Connection](src/Database/ConnectionInterface.php) and [prepared statement](src/Database/StatementInterface.php) |
+| Iterate rows, inspect column labels and release a cursor | [Result](src/Database/ResultInterface.php) |
+| Discover tables and columns, inspect driver errors or group writes | [Optional interfaces](proposed/database.md#7-optional-interfaces) |
 
-Run `php demo.php` to see how the [transactional outbox](docs/page-edit.md) handles a lost commit reply without duplicating jobs.
+The database still defines SQL syntax, types and generated keys. The [integration guide](docs/database-usage.md) covers those differences, including how to borrow a framework’s writer. [Transaction completion](docs/completion-example.md) is a separate experiment.
 
 ## Tests
 
-Run `php tests/run-completion.php` for the 13 SQLite cases. The [PostgreSQL suite](docs/experiments.md#test-the-evidence-for-commit) adds four cases that exercise lost connections and server rollback responses.
+```sh
+composer install
+composer test:database
+```
 
-For the [framework tests](docs/experiments.md), including the [comparison with a plain closure](docs/experiments.md#what-an-interface-would-have-to-earn), run `composer install` followed by `composer test`.
+The default database suite runs on SQLite. The [test matrix](docs/database-tests.md) includes PostgreSQL and MySQL setup, the shared scenarios and the limits of each adapter.

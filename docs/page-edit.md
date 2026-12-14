@@ -1,6 +1,6 @@
 # When PHP says commit and PostgreSQL rolls back
 
-[Transaction Completion for PHP](../README.md) · [Experiment guide](experiments.md)
+[Database proposal](../README.md) · [Transaction completion](completion-example.md) · [Experiment guide](experiments.md)
 
 A page moves from `/pages/draft` to `/pages/published`. The search index needs both URLs. The cache needs to forget the page and both slugs.
 
