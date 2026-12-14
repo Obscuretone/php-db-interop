@@ -1,0 +1,40 @@
+{
+    "name": "obscuretone/php-db-interop",
+    "description": "Reproduce PHP transaction failures and test recovery for page edits, cache invalidation and message delivery.",
+    "type": "project",
+    "require": {
+        "php": "^8.4",
+        "ext-pdo_sqlite": "*"
+    },
+    "require-dev": {
+        "cakephp/database": "~5.4.0",
+        "doctrine/dbal": "~4.4.0",
+        "illuminate/database": "^13.0",
+        "indexnowkit/core": "0.13.1",
+        "indexnowkit/doctrine": "^0.9.0",
+        "indexnowkit/laravel": "^0.15.0",
+        "symfony/doctrine-bridge": "~8.2.0",
+        "symfony/doctrine-messenger": "~8.2.0",
+        "symfony/messenger": "~8.2.0"
+    },
+    "scripts": {
+        "test": [
+            "@php tests/publishing.php",
+            "@php tests/indexing.php",
+            "@php tests/hosted-publishing.php",
+            "@php tests/consumer-comparison.php",
+            "@php early-commit.php",
+            "@php tests/checkout.php",
+            "@php tests/commit-hooks.php",
+            "@php tests/owned-transaction.php",
+            "@php tests/delivery-retry.php",
+            "@php tests/symfony-inbox.php"
+        ]
+    },
+    "config": {
+        "allow-plugins": {
+            "php-http/discovery": false
+        },
+        "sort-packages": true
+    }
+}

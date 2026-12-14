@@ -1,0 +1,109 @@
+{
+  "commit": [
+    ["Begin, insert row 1 and register A.", ["A accepted"]],
+    ["Read before the owner commits.", ["rows []"]],
+    ["Commit with positive confirmation.", ["A Committed"]],
+    ["Read after the owner returns.", ["rows [1]"]],
+    ["Use the closed handle to register B.", ["B rejected"]]
+  ],
+  "rollback": [
+    ["Begin, insert row 1 and register A.", ["A accepted"]],
+    ["The body throws. The owner confirms rollback and propagates the body error.", ["A RolledBack", "caller body error"]],
+    ["Read after the owner returns control.", ["rows []"]]
+  ],
+  "savepoint-commit": [
+    ["Begin, insert row 1 and register A.", ["A accepted"]],
+    ["Enter a child, insert row 2 and register B.", ["B accepted"]],
+    ["Confirm rollback of the child.", []],
+    ["Enter another child, insert row 3 and register C.", ["C accepted"]],
+    ["Release the second child.", []],
+    ["Back in the parent register D.", ["D accepted"]],
+    ["Confirm root commit.", ["A Committed", "B RolledBack", "C Committed", "D Committed"]],
+    ["Read the posts.", ["rows [1,3]"]]
+  ],
+  "savepoint-uncertain": [
+    ["Begin and register A.", ["A accepted"]],
+    ["Enter a child and register B.", ["B accepted"]],
+    ["Confirm rollback of the child.", []],
+    ["Enter another child and register C.", ["C accepted"]],
+    ["Release it and register D at the root.", ["D accepted"]],
+    ["Lose the commit response. The owner cannot establish the result.", ["A Unknown", "B RolledBack", "C Unknown", "D Unknown", "caller uncertain"]]
+  ],
+  "released-descendant": [
+    ["Begin and register A.", ["A accepted"]],
+    ["Enter a child and register B.", ["B accepted"]],
+    ["Enter a grandchild, insert row 1 and register C.", ["C accepted"]],
+    ["Release the grandchild, then confirm rollback of its parent.", []],
+    ["Commit the root.", ["A Committed", "B RolledBack", "C RolledBack"]],
+    ["Read the posts.", ["rows []"]]
+  ],
+  "release-then-root-rollback": [
+    ["Begin, insert row 1 and register A.", ["A accepted"]],
+    ["Enter a child, insert row 2 and register B.", ["B accepted"]],
+    ["Release the child.", []],
+    ["Confirm root rollback.", ["A RolledBack", "B RolledBack"]],
+    ["Read the posts.", ["rows []"]]
+  ],
+  "savepoint-reuse": [
+    ["Begin and retain the parent handle.", []],
+    ["Create savepoint s, retain its handle and register A in it.", ["A accepted"]],
+    ["Attempt registration B with the suspended parent handle.", ["B rejected"]],
+    ["Roll back to s, leaving that SQL savepoint usable.", []],
+    ["Use the old child handle for C, then the new generation for D.", ["C rejected", "D accepted"]],
+    ["Release s, try the released handle for E and register F on the parent.", ["E rejected", "F accepted"]],
+    ["Commit the root.", ["A RolledBack", "D Committed", "F Committed"]]
+  ],
+  "two-connections": [
+    ["Begin on X. Then begin on a separate connection Y in the same task.", []],
+    ["Register A explicitly on X while both are live. Register B on Y.", ["A accepted", "B accepted"]],
+    ["Commit Y.", ["B Committed"]],
+    ["Roll back X.", ["A RolledBack"]]
+  ],
+  "foreign-task": [
+    ["Begin on one task and register A.", ["A accepted"]],
+    ["In another task, try to register B through the first task's handle.", ["B rejected"]],
+    ["Back on the owning task, confirm commit.", ["A Committed"]]
+  ],
+  "retry": [
+    ["Begin an attempt and register A.", ["A accepted"]],
+    ["Confirm rollback after a retryable conflict.", ["A RolledBack"]],
+    ["Start a safe retry. Try the first handle for B and the new one for C.", ["B rejected", "C accepted"]],
+    ["Commit the second attempt.", ["C Committed"]]
+  ],
+  "repeat-registration": [
+    ["Begin. Register the very same closure A twice.", ["A accepted", "A accepted"]],
+    ["Commit.", ["A Committed", "A Committed"]]
+  ],
+  "observer-failure": [
+    ["Begin, insert row 1 and register A followed by B. A records its result and throws.", ["A accepted", "B accepted"]],
+    ["Commit. Make the host's error reporter throw too.", ["A Committed", "B Committed"]],
+    ["Check the reporter was called for A. Independently read the posts.", ["reported A", "rows [1]"]]
+  ],
+  "reentry": [
+    ["Begin and register A and B. A will open a separate transaction synchronously.", ["A accepted", "B accepted"]],
+    ["Commit. In A try the original handle for C, then register D on a new root and roll it back before A returns.", ["A Committed", "C rejected", "D accepted", "D RolledBack", "B Committed"]]
+  ],
+  "commit-never-arrived": [
+    ["Begin, insert row 1 and register A.", ["A accepted"]],
+    ["A controlled connection loss hides that COMMIT never reached the server. The owner lacks proof and abandons the session.", ["A Unknown", "caller uncertain"]],
+    ["Wait for the old session to end, then read independently.", ["rows []"]]
+  ],
+  "commit-reply-lost": [
+    ["Begin, insert row 1 and register A.", ["A accepted"]],
+    ["A controlled connection loss hides the successful COMMIT reply. The owner lacks proof and abandons the session.", ["A Unknown", "caller uncertain"]],
+    ["Wait for the old session to end, then read independently.", ["rows [1]"]]
+  ],
+  "server-rollback-tag": [
+    ["Begin, insert row 1 and register A.", ["A accepted"]],
+    ["On PostgreSQL, catch a duplicate of row 1 outside any savepoint.", []],
+    ["Attempt COMMIT. The owner positively identifies the server's ROLLBACK tag and surfaces the failure.", ["A RolledBack", "caller failed"]],
+    ["Read the posts.", ["rows []"]]
+  ],
+  "isolated-duplicate": [
+    ["Begin, insert row 1 and register A.", ["A accepted"]],
+    ["Enter a savepoint, register B and try a duplicate of row 1.", ["B accepted"]],
+    ["Let the owner roll back to the savepoint before catching the duplicate outside.", []],
+    ["Confirm root commit.", ["A Committed", "B RolledBack"]],
+    ["Read the posts.", ["rows [1]"]]
+  ]
+}
