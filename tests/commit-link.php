@@ -69,7 +69,7 @@ try {
                 sendBytes($server, $bytes);
                 $submitted = $cut === 'after';
             } elseif ($submitted) {
-                // The server answered, but no byte of this reply reaches PDO.
+                // The server answered, but no byte of this reply reaches the client.
                 break 2;
             } else {
                 sendBytes($client, $bytes);

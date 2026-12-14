@@ -7,6 +7,8 @@ namespace Lab;
 use Closure;
 use Illuminate\Database\DatabaseTransactionsManager;
 use LogicException;
+use Obscuretone\Transaction\Outcome;
+use Obscuretone\Transaction\TransactionCompletionInterface;
 use RuntimeException;
 use Throwable;
 
@@ -17,19 +19,7 @@ require __DIR__ . '/../example/Publishing.php';
 
 // Deliberately use the same owner for all three shapes. This compares the
 // consumer boundary. The fixture supplies the result, including uncertainty.
-enum Outcome
-{
-    case Committed;
-    case RolledBack;
-    case Unknown;
-}
-
-interface Completion
-{
-    public function onCompletion(Closure $observer): void;
-}
-
-final class Attempt implements Completion
+final class Attempt implements TransactionCompletionInterface
 {
     private ?array $callbacks = [];
 
@@ -78,9 +68,11 @@ final class Consumers
     public array $invalidated = [];
     public array $revalidate = [];
 
-    public function stage(Closure|Completion $registration, array $change, bool $collectorFails): void
+    public function stage(Closure|TransactionCompletionInterface $registration, array $change, bool $collectorFails): void
     {
-        $register = $registration instanceof Completion ? $registration->onCompletion(...) : $registration;
+        $register = $registration instanceof TransactionCompletionInterface
+            ? $registration->onCompletion(...)
+            : $registration;
         [$id, $old, $new] = $change;
         $items = [];
         recordEffects($id, $old, $new, static function (string $target, string $payload) use (&$items): void {
@@ -121,7 +113,7 @@ final class Consumers
     }
 }
 
-function registrar(Attempt $attempt, string $shape): Closure|Completion
+function registrar(Attempt $attempt, string $shape): Closure|TransactionCompletionInterface
 {
     return match ($shape) {
         'typed' => $attempt,

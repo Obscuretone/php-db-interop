@@ -9,56 +9,19 @@ use Doctrine\DBAL\Exception as DbalException;
 use Illuminate\Database\DatabaseTransactionsManager;
 use PDO;
 use PDOException;
-use RuntimeException;
 use Throwable;
 use function Publishing\stageRename;
 
 require __DIR__ . '/OrmWriters.php';
 require __DIR__ . '/../example/Publishing.php';
 
-function faultAtCommit(Store $store, string $cut, Closure $prepare): Throwable
+require __DIR__ . '/CommitFault.php';
+
+function driverFaultAtCommit(Store $store, string $cut, Closure $prepare): Throwable
 {
-    $path = $store->socket;
-    $process = proc_open(
-        [PHP_BINARY, __DIR__ . '/commit-link.php', $path],
-        [['pipe', 'r'], ['pipe', 'w'], STDERR],
-        $pipes
-    );
-    if (!is_resource($process)) {
-        throw new RuntimeException('Could not start the local fault fixture.');
-    }
-    try {
-        stream_set_timeout($pipes[1], 12);
-        same("ready\n", fgets($pipes[1]));
-        [$pid, $commit] = $prepare($store->throughTestLink());
-        if (!is_int($pid) || $pid < 1) {
-            throw new RuntimeException('Expected a fixture backend PID.');
-        }
-
-        // Wait until every previous statement has returned before arming.
-        fwrite($pipes[0], $cut . "\n");
-        same("armed\n", fgets($pipes[1]));
-        $exception = raises(Throwable::class, $commit);
-        if (!$exception instanceof PDOException && !$exception instanceof DbalException) {
-            throw $exception;
-        }
-        unset($commit);
-    } finally {
-        fclose($pipes[0]);
-        fclose($pipes[1]);
-        $exit = proc_close($process);
-    }
-    same(0, $exit);
-
-    // Test instrumentation only. An application cannot use the presence or
-    // absence of a row while COMMIT is still in flight to decide the outcome.
-    $reader = $store->connect();
-    $deadline = microtime(true) + 5;
-    while ((int) $reader->query("SELECT count(*) FROM pg_stat_activity WHERE pid = $pid")->fetchColumn() > 0) {
-        if (microtime(true) >= $deadline) {
-            throw new RuntimeException('Original backend is still active.');
-        }
-        usleep(10000);
+    $exception = faultAtCommit($store, $cut, $prepare);
+    if (!$exception instanceof PDOException && !$exception instanceof DbalException) {
+        throw $exception;
     }
     return $exception;
 }
@@ -74,7 +37,7 @@ foreach (['before', 'after'] as $cut) {
             'SELECT slug, revision, (SELECT COUNT(*) FROM edits), (SELECT COUNT(*) FROM outbox)
              FROM pages WHERE id = 1'
         )->fetch(PDO::FETCH_NUM);
-        $error = faultAtCommit($store, $cut, static function (Store $link): array {
+        $error = driverFaultAtCommit($store, $cut, static function (Store $link): array {
             $db = $link->connect();
             $pid = (int) $db->query('SELECT pg_backend_pid()')->fetchColumn();
             $db->beginTransaction();
@@ -115,7 +78,7 @@ foreach (['before', 'after'] as $cut) {
                 $rename();
                 return [(int) $pid, $db->commit(...)];
             };
-            faultAtCommit($store, $cut, $prepare);
+            driverFaultAtCommit($store, $cut, $prepare);
             $slug = $reader->query('SELECT slug FROM posts')->fetchColumn();
             same($cut === 'before' ? 'draft' : 'published', $slug);
             same([], $events);

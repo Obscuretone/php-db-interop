@@ -1,10 +1,10 @@
 # Experiment guide
 
-[The problem and the fix](../README.md) · [Callback comparison cases](completion-traces.md)
+[The problem and the fix](../README.md) · [Proposed specification](../proposed/transaction-completion.md) · [Callback comparison cases](completion-traces.md)
 
 ## What ran
 
-The reference run used PHP 8.4.1, SQLite 3.53.2 and PostgreSQL 17.9. [composer.lock](../composer.lock) pins the packages. Keep development dependencies installed for the framework tests. The SQLite suite produced 174 checks, the optional PostgreSQL launcher 73, and the Drupal trait fixture six. The launcher also runs SQLite controls.
+The reference run used PHP 8.4.1, SQLite 3.53.2 and PostgreSQL 17.9. [composer.lock](../composer.lock) pins the packages. Keep development dependencies installed for the framework tests. The default suite produced 178 checks, the optional PostgreSQL launcher 73, and the Drupal trait fixture six. The launcher also runs SQLite controls. The [completion traces](completion-traces.md) are counted separately.
 
 | Component | Version and source |
 | --- | --- |
@@ -25,6 +25,8 @@ Run these from the repository root after `composer install`.
 | `php tests/hosted-publishing.php` | Repeat the ORM saves with direct notification disabled. Write the two pending actions through the ORM's own connection and poll them independently. |
 | `php tests/publishing.php` | Check request replay, conflicting input, a stale edit, a duplicate slug, savepoints and a destination that acts but fails to acknowledge. |
 | `php tests/consumer-comparison.php` | Run four callback variants against eight cases on two hosts. Inspect the pending tag and revalidation counts. |
+| `php tests/proposal.php` | Check that the three PHP blocks in the specification match the executable files. Run the worker wake-up, a deferred constraint failure and a rollback where both the observer and the error reporter throw. |
+| `php tests/run-completion.php` | Compare observed SQLite events with the proposed completion rules. The PostgreSQL launcher also runs all four database-specific cases. |
 
 [The ORM wiring](../tests/OrmWriters.php) uses an entity manager with an actual [DBAL middleware](https://github.com/indexnowkit/php-doctrine/blob/c3eb9e7df437aa2af6857d26bd3c83b8f8ad06fa/src/Middleware/IndexNowConnection.php) and an Eloquent model with its event dispatcher. Only the URL generation and final collection are local test collaborators. Neither calls a search service. The durable path records a fixed edit for comparison. The full request and revision checks live in [the PDO example](../example/Publishing.php).
 
@@ -93,7 +95,7 @@ The closure and named interface use the same callback queue. That is intentional
 
 [Lenient Transaction](https://github.com/interop-phpobjects/lenient-transaction/blob/80bc69b8cd69f9f80591e382456a14beea1a1523/src/Synchronization.php) already offers completion with a status. [Kumwe](https://github.com/kumwe/transaction/blob/56c8eb14a70bd3f1ed7eaeae7196a07d6627bf03/src/Contract/TransactionManager.php) exposes a transaction manager with joined nesting and separate commit and rollback hooks. These are source comparisons. We have not tested those implementations. No interoperability package is required by the example.
 
-The [17 trace cases](completion-traces.md) describe a stricter candidate contract. Matching them would require independent runners. No adapter here claims conformance.
+The [17 trace cases](completion-traces.md) test the [proposed contract](../proposed/transaction-completion.md) separately. A single experimental owner matched 13 on SQLite and all 17 on PostgreSQL. These matches are in addition to the counts above. The ORM comparison supplies its outcomes. The experimental owner determines them from the database. Neither ORM claims conformance here.
 
 ## Earlier regressions
 

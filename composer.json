@@ -17,12 +17,19 @@
         "symfony/doctrine-messenger": "~8.2.0",
         "symfony/messenger": "~8.2.0"
     },
+    "autoload": {
+        "psr-4": {
+            "Obscuretone\\Transaction\\": "src/"
+        }
+    },
     "scripts": {
         "test": [
             "@php tests/publishing.php",
             "@php tests/indexing.php",
             "@php tests/hosted-publishing.php",
             "@php tests/consumer-comparison.php",
+            "@php tests/proposal.php",
+            "@php tests/run-completion.php",
             "@php early-commit.php",
             "@php tests/checkout.php",
             "@php tests/commit-hooks.php",

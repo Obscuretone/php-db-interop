@@ -15,6 +15,10 @@ At handoff, the local collector read the page through a second connection. After
 
 **Write the edit and its pending actions together.** Store the request ID, page change, cache tags and URLs on the same connection in the same transaction. A worker reads committed actions from the outbox. If the client misses the reply, it can submit the same request ID again.
 
+**Proposed PHP standard** · [Transaction Completion](proposed/transaction-completion.md) · [Rationale and alternatives](proposed/transaction-completion-meta.md) · [17 test cases](docs/completion-traces.md)
+
+The independent PSR pre-draft asks what a host can safely tell a plugin about the edit. It has no assigned number and has not been submitted to PHP-FIG.
+
 ## Run the example
 
 The small example needs PHP 8.4 with PDO SQLite. It creates a temporary file, opens two connections and removes the file afterward.
@@ -125,10 +129,22 @@ A passing check can reproduce a failure. For example, [the indexing test](tests/
 
 [Versions, individual commands and the Drupal cache check](docs/experiments.md)
 
-## Would a PHP database PSR help?
+## What would a database PSR cover?
 
-A plugin needs to know which edit survived. Giving it a raw connection lets it [commit behind its owner's back](early-commit.php). The [earlier PDO provider discussion](https://groups.google.com/g/php-fig/c/bqkysNgw9k4) also identified lazy connection access as a problem a factory can handle.
+The [Transaction Completion specification](proposed/transaction-completion.md) proposes one method. A host gives a plugin a handle for the exact work it observed. Giving it a raw connection would let it [commit behind the owner's back](early-commit.php).
 
-We tried a smaller question. Can a host tell a plugin that its part of a transaction committed, rolled back, or has an unknown outcome? In the [consumer comparison](tests/consumer-comparison.php), a closure and a named interface produced the same behavior. A commit-only hook needed a separate path to clear pending cache state on rollback. Neither API could recover a lost commit reply.
+```php
+use Obscuretone\Transaction\Outcome;
 
-For now, use the host's transaction API, a small callback for optional work and a durable record for work that must survive. The [17 comparison cases](docs/completion-traces.md) are available to anyone testing a different approach. This repository is an independent experiment.
+$scope->onCompletion(static function (Outcome $result) use ($wake): void {
+    if ($result === Outcome::Committed) {
+        $wake();
+    }
+});
+```
+
+The [worker wake-up](example/WakeWorker.php) is optional. A cache adapter can use the same method to release its pending tags on `RolledBack` or mark them for revalidation on `Unknown`. If the host rolls back a savepoint and then loses the outer commit reply, the discarded work still gets `RolledBack`.
+
+Run `php tests/run-completion.php` for the 13 SQLite cases. The PostgreSQL launcher above also tests the server's rollback tag and three interrupted commits. [All 17 cases](docs/completion-traces.md) matched with one experimental owner on PostgreSQL.
+
+Does the interface save work? In the [consumer comparison](tests/consumer-comparison.php), a closure carrying the outcome did just as well. The [meta document](proposed/transaction-completion-meta.md) explains the alternatives and what independent implementations would need to demonstrate.
