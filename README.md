@@ -93,6 +93,8 @@ The [connection-loss test](tests/unknown.php) cuts a temporary PostgreSQL socket
 
 Discard the failed connection. A missing row while the first commit is still in flight proves little. Let the unique request key arbitrate the replay on a fresh connection. Never retry a non-idempotent operation on the strength of an exception code alone.
 
+The [concurrent retry test](tests/concurrent-retry.php) holds the first edit open. A second PHP process is already waiting on the first writer while a third connection still sees zero receipts. If the first writer commits, the retry finds the receipt. If it rolls back, the retry applies the edit. A second editor using a different key against the old revision gets a conflict.
+
 ### What the worker guarantees
 
 Delivery can repeat. If a worker exits after a destination acts but before acknowledgment, the next poll will find the row again. The example uses stable event IDs such as `cache/edit-42` and `index/edit-42`. Make the action safe to repeat or have the receiver store the ID atomically with its own change.

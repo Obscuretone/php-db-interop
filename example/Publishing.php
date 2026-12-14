@@ -10,6 +10,15 @@ use LogicException;
 use PDO;
 use RuntimeException;
 
+// Application decisions. The driver's own exceptions still reach the owner.
+final class RequestMismatch extends DomainException
+{
+}
+
+final class StaleRevision extends DomainException
+{
+}
+
 /**
  * The caller owns the transaction. True means staged. False means this exact
  * request was already recorded. Neither result is a commit notification.
@@ -35,7 +44,7 @@ function stageRename(PDO $db, string $requestId, int $pageId, int $revision, str
         $row = $previous->fetch(PDO::FETCH_ASSOC);
         if (!$row || [(int) $row['page_id'], (int) $row['base_revision'], $row['new_slug']]
             !== [$pageId, $revision, $newSlug]) {
-            throw new DomainException('Request ID already used for different input.');
+            throw new RequestMismatch('Request ID already used for different input.');
         }
         return false;
     }
@@ -45,14 +54,14 @@ function stageRename(PDO $db, string $requestId, int $pageId, int $revision, str
     $oldSlug = $read->fetchColumn();
     $read->closeCursor();
     if ($oldSlug === false) {
-        throw new DomainException('The page is missing or has changed.');
+        throw new StaleRevision('The page is missing or has changed.');
     }
 
     // A concurrent writer may have committed between the read and the update.
     $write = $db->prepare('UPDATE pages SET slug = ?, revision = revision + 1 WHERE id = ? AND revision = ?');
     $write->execute([$newSlug, $pageId, $revision]);
     if ($write->rowCount() !== 1) {
-        throw new DomainException('The page has changed.');
+        throw new StaleRevision('The page has changed.');
     }
 
     $enqueue = $db->prepare('INSERT INTO outbox (request_id, destination, payload) VALUES (?, ?, ?)');

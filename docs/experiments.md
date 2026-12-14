@@ -4,7 +4,7 @@
 
 ## What ran
 
-The reference run used PHP 8.4.1, SQLite 3.53.2 and PostgreSQL 17.9. [composer.lock](../composer.lock) pins the packages. Keep development dependencies installed for the framework tests. The SQLite suite produced 174 checks, the optional PostgreSQL launcher 69, and the Drupal trait fixture six. The launcher also runs SQLite controls.
+The reference run used PHP 8.4.1, SQLite 3.53.2 and PostgreSQL 17.9. [composer.lock](../composer.lock) pins the packages. Keep development dependencies installed for the framework tests. The SQLite suite produced 174 checks, the optional PostgreSQL launcher 73, and the Drupal trait fixture six. The launcher also runs SQLite controls.
 
 | Component | Version and source |
 | --- | --- |
@@ -76,6 +76,7 @@ Use the directory containing both `initdb` and `pg_ctl`. PHP CLI needs `pdo_pgsq
 - [Interrupted replies](../tests/unknown.php) use a [single-use local link](../tests/commit-link.php). The test arms it only after all work statements have returned. One case closes the sockets before forwarding the next command. Another forwards it and discards the server's response. Neither sends an expected outcome to the driver. The reader waits for the original backend to exit. The URL collectors received no batch in either case. A durable request survived in the committed case.
 - [Messenger acknowledgment](../tests/postgres-transaction.php) dispatches a real envelope, then acknowledges it when dispatch returns. A caught duplicate **in the application handler** can leave the queue row acknowledged and both the order and inbox receipt absent on PostgreSQL. A savepoint around that statement preserves both. The inbox already isolates its own duplicate check.
 - The same script checks PostgreSQL [NOTIFY](https://www.postgresql.org/docs/17/sql-notify.html). Delivery waits for commit. A late listener cannot replay an earlier notification.
+- [Concurrent retry](../tests/concurrent-retry.php) starts another PHP process while the original writer holds a transaction open. It checks [pg_blocking_pids()](https://www.postgresql.org/docs/17/functions-info.html) to establish overlap. Under [PostgreSQL Read Committed](https://www.postgresql.org/docs/17/transaction-iso.html), a replay waits for the request key. A different payload under that key fails when the winner commits. Two different keys racing on one page still need the conditional revision update. Other isolation levels can require a fresh transaction after serialization failure.
 
 ## What an interface would have to earn
 
